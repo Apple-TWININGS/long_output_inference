@@ -19,6 +19,10 @@ virtual_clock.py — 调度模拟用的虚拟时钟。
 
 默认 `step_ms=20.0`：一个 8192 输出的请求 ≈ 8192 × 20ms ≈ 164s，
 与真实 7B~70B 在线服务的长文生成量级一致。
+
+**实测标定**（A800 80GB PCIe + Llama-3-8B 形状，fp16，batch=1/ctx=2048）：
+单步 21.18ms（P50），与默认的 20ms 只差 5.9%。调度实验的结论都是**相对比较**，
+因此该偏差不影响"短请求 P99 −51.2%"这类结论。详见 `docs/gpu_calibration.md`。
 """
 
 from __future__ import annotations

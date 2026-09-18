@@ -17,6 +17,15 @@ chunked_prefill_tuner.py — 针对长 decode 场景自动调 chunked prefill �
      是一句没有意义的占位公式，和代码里的 `1 + 0.05 * (512 / chunk)` 也对不上；
   2. `tune()` 在"连最小 chunk 都超过目标"时会**静默返回 32**，调用方拿到一个
      根本达不到目标的配置却毫不知情。现在显式返回 `feasible` 标记。
+
+**默认参数已被真实 GPU 测量证伪，用之前请先标定**（`docs/gpu_calibration.md`）：
+
+    默认假设:  base_decode_ms=12.0, k=0.004   → 目标 25ms 时推荐 chunk=2048
+    A800 实测: base_decode_ms=21.2, k=0.0997  → 目标 25ms 时推荐 chunk=32
+
+实测的 k 比默认值大 **24.9 倍**：默认参数会让 chunk=2048 的单步被估成 20ms，
+而真机上约是 225ms。也就是说，"chunk 大一点没关系"这个直觉是错的——
+prefill 每多一个 token 都在往 decode 的步长上加约 0.1ms 的可见成本。
 """
 
 from dataclasses import dataclass

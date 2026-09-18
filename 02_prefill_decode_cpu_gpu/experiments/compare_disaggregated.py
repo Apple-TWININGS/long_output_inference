@@ -37,6 +37,13 @@ OUTPUT_LEN = 8192
 DECODE_BUDGET_MS = 25.0          # decode 单步延迟预算（抖动超过它就算"节奏被打断"）
 
 # 两种部署的假设模型：(均值 ms, 标准差 ms, prefill 总耗时 ms)
+#
+# 实测校正（A800 80GB + Llama-3-8B 形状，见 docs/gpu_calibration.md）：
+#   - prefill(2048) 实测 186ms（这里的 180/200 误差 3%，可用）
+#   - 纯 decode 单步实测 21.2ms（这里的 16ms 偏低）
+#   - **交织惩罚实测 3.41×**（即交织单步 ≈ 72ms），而这里假设的是 28/16 = 1.75×。
+#     也就是本文件**低估**了分离部署的收益。注意 3.41× 是把 decode 与 chunked
+#     prefill 串行执行得到的上界，真实引擎会部分重叠；要拿准数需在目标引擎上实测。
 MODEL = {
     "interleaved": {"mean": 28.0, "sd": 8.0, "prefill_ms": 180.0,
                     "desc": "prefill 与 decode 在同一 GPU 交织，decode 被大块计算抢占"},

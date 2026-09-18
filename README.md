@@ -72,6 +72,7 @@ bash scripts/simulate_long_tail.sh         # 长尾 + 防饿死
 | KV 生命周期 | `05_kv_lifecycle/` | 三级缓存、分页回收、预算水位线、swap 策略、KV 占用公式 |
 | 集成示例 | `06_integration_examples/` | 对接 vLLM / SGLang / TRT-LLM 的完整 pipeline |
 | 实验与结果 | `scripts/`、`docs/results/` | 跨平台实验运行器、结果 JSON、自动渲染的汇总表 |
+| 真实标定 | `docs/gpu_calibration.md` | 在真实 GPU 上标定假设常数（需要 GPU，不进 CI） |
 
 ## 公式
 
@@ -151,6 +152,9 @@ v3 用老化 + 强制准入把它拉回来（代价：长请求延迟上界从"�
 decode 总耗时 **−42.9%**，P99 **−55.7%**；且 decode 占总时延 99.9%（prefill 仅 0.1%）
 —— 优化重心必须放在 decode，这是本仓库所有调度/KV 设计的出发点。
 
+> ⚠️ 上表的单步延迟分布是**模型假设**。真实 GPU 实测显示交织惩罚是 **3.41×**（而非假设的
+> 1.75×），即分离部署的收益被这张表**低估**了。详见下方「真实 GPU 标定」。
+
 **4. KV 容量（8192 tokens 序列，单卡 80GB，利用率 90%）**
 
 | 模型 | KV/token | 8K 总占用 | 并发上限 |
@@ -181,6 +185,38 @@ decode 总耗时 **−42.9%**，P99 **−55.7%**；且 decode 占总时延 99.9%
 KV: 每 block 128 MiB（1024 tokens）；8192 tokens 全程约 1.0 GiB
 三级缓存: GPU 512 MiB / CPU 640 MiB（离开 GPU 的 block 5 个，断点续写回取 2 个）
 KV 预算动作: allow×4, swap×1       kernel: flash_attn×1, flash_attn_varlen×4
+```
+
+## 真实 GPU 标定
+
+上面的模拟依赖几个**假设常数**。我们用一台真实 GPU 把它们测了出来，
+完整报告见 [`docs/gpu_calibration.md`](docs/gpu_calibration.md)
+（原始数据 `docs/results/gpu_profile.json`）。
+
+环境：**A800 80GB PCIe** / torch 2.8 / CUDA 12.8 / Llama-3-8B 形状（fp16，随机权重）。
+用随机权重就够，因为 decode 单步是访存瓶颈，耗时只取决于形状与 batch/上下文，与权重数值无关。
+
+| 参数 | 原假设 | 实测 | 偏差 | 结论 |
+|---|---:|---:|---:|---|
+| decode 单步（`virtual_clock.step_ms`） | 20 ms | 21.18 ms | +5.9% | ✅ 站得住 |
+| prefill(2048) | 180 ms | 186.0 ms | +3.3% | ✅ 站得住 |
+| 交织/纯 decode 比值 | 1.75× | 3.41× | +94.8% | ⚠️ 低估了分离部署的收益 |
+| chunked prefill 系数 `k` | 0.004 | **0.0997** | **24.9×** | ❌ 错了一个量级 |
+| kernel 退化倍数 | 4× | 3.09× | −23% | ✅ 量级对，且能被 2× 阈值检出 |
+
+**最重要的一条**：chunked prefill 的默认参数会让 `tune()` 在"目标 25ms"下推荐
+`chunk=2048`，而按 A800 实测标定应该是 `chunk=32`——**差 64 倍**。
+照抄默认值上生产，decode 单步会比预期慢一个量级（实测 chunk=2048 约 225ms/步）。
+
+另一条反直觉的实测结论：**batch=1 时 decode 单步几乎不随上下文长度变化**
+（ctx=2048 → 21.18ms，ctx=8192 → 21.20ms），因为 16 GiB 权重访存淹没了 1 GiB 的 KV。
+所以 KV 优化的收益主要体现在**并发上限与显存容量**，而不是单步延迟。
+
+```bash
+# 需要 GPU + torch + transformers（不能进 CI）
+cd 02_prefill_decode_cpu_gpu/experiments && python profile_real_gpu.py \
+    --out ../../docs/results/gpu_profile.json
+cd ../.. && python scripts/recalibrate_from_gpu_profile.py   # 反推参数修正量
 ```
 
 ## 设计原则

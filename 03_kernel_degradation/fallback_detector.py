@@ -19,6 +19,13 @@ class FallbackAlert:
 
 
 class FallbackDetector:
+    """
+    实测校正（A800 80GB + Llama-3-8B 形状，batch=8/ctx=4096，见 docs/gpu_calibration.md）：
+    退回 eager 实现后 decode 单步涨到 **3.09×**（原先按 4× 假设）。
+    判据 `observed > baseline * ratio`（ratio 默认 2.0）能稳稳检出 3.09×，
+    说明这个阈值是合理的；它的已知盲区是 2× 以内的退化一律漏报。
+    """
+
     def __init__(self, baseline_ms_at_4k: float = 8.0, ratio_threshold: float = 2.0):
         self.baseline = baseline_ms_at_4k
         self.ratio = ratio_threshold

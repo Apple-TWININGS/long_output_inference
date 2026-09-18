@@ -1,0 +1,99 @@
+{
+  "env": {
+    "gpu": "NVIDIA A800 80GB PCIe",
+    "gpu_mem_gib": 79.3,
+    "torch": "2.8.0+cu128",
+    "cuda": "12.8",
+    "python": "3.12.3"
+  },
+  "model_shape": {
+    "vocab_size": 128256,
+    "hidden_size": 4096,
+    "intermediate_size": 14336,
+    "num_hidden_layers": 32,
+    "num_attention_heads": 32,
+    "num_key_value_heads": 8,
+    "head_dim": 128,
+    "max_position_embeddings": 16384,
+    "rope_theta": 500000.0,
+    "rms_norm_eps": 1e-05
+  },
+  "params": 8030261248,
+  "measurements": {
+    "prefill_2048_ms": 185.96,
+    "decode_pure": {
+      "batch1": {
+        "batch": 1,
+        "context": 2048,
+        "steps": 120,
+        "chunk_prefill_tokens": 0,
+        "p50_ms": 21.183,
+        "p95_ms": 24.852,
+        "p99_ms": 27.398,
+        "mean_ms": 21.622,
+        "sd_ms": 1.246,
+        "max_ms": 27.645
+      },
+      "batch8": {
+        "batch": 8,
+        "context": 2048,
+        "steps": 120,
+        "chunk_prefill_tokens": 0,
+        "p50_ms": 23.026,
+        "p95_ms": 27.676,
+        "p99_ms": 32.819,
+        "mean_ms": 23.794,
+        "sd_ms": 2.048,
+        "max_ms": 34.93
+      },
+      "batch32": {
+        "batch": 32,
+        "context": 2048,
+        "steps": 120,
+        "chunk_prefill_tokens": 0,
+        "p50_ms": 42.961,
+        "p95_ms": 43.647,
+        "p99_ms": 43.701,
+        "mean_ms": 43.036,
+        "sd_ms": 0.399,
+        "max_ms": 43.702
+      }
+    },
+    "decode_ctx8192_batch1": {
+      "batch": 1,
+      "context": 8192,
+      "steps": 120,
+      "chunk_prefill_tokens": 0,
+      "p50_ms": 21.198,
+      "p95_ms": 21.41,
+      "p99_ms": 25.711,
+      "mean_ms": 21.312,
+      "sd_ms": 0.653,
+      "max_ms": 26.579
+    },
+    "decode_interleaved": {
+      "batch": 1,
+      "context": 2048,
+      "steps": 120,
+      "chunk_prefill_tokens": 512,
+      "p50_ms": 72.226,
+      "p95_ms": 72.966,
+      "p99_ms": 75.593,
+      "mean_ms": 72.391,
+      "sd_ms": 0.728,
+      "max_ms": 76.986
+    },
+    "decode_eager_batch8": {
+      "batch": 8,
+      "context": 4096,
+      "steps": 40,
+      "chunk_prefill_tokens": 0,
+      "p50_ms": 71.222,
+      "p95_ms": 79.123,
+      "p99_ms": 86.097,
+      "mean_ms": 71.723,
+      "sd_ms": 3.63,
+      "max_ms": 86.097
+    }
+  }
+}
