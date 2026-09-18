@@ -72,3 +72,14 @@ jobs:
           echo "OK：全部为 LF"
       - name: 实跑 simulate_long_tail.sh
         run: bash scripts/simulate_long_tail.sh
+      - name: 在"只有 python3、没有 python"的环境下实跑脚本
+        # 很多 Linux 发行版（如 Ubuntu 22.04）不提供 python 这个别名。
+        # 这里刻意把 PATH 收窄到一个只放了 python3 的目录，
+        # 复现"硬编码 python → command not found（exit 127）"这一类问题。
+        run: |
+          set -e
+          mkdir -p /tmp/onlypy3
+          ln -sf "$(command -v python3)" /tmp/onlypy3/python3
+          ls -l /tmp/onlypy3
+          PATH=/tmp/onlypy3:/usr/bin:/bin bash scripts/simulate_long_tail.sh
+
