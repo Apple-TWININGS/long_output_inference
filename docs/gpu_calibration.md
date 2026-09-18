@@ -90,6 +90,32 @@ about an order of magnitude slower per decode step than planned.
 deployments adopt hardware-calibrated values while the library keeps dependency-free example
 defaults.
 
+**Why the answer is 32, spelled out** (so the 64× gap reads as arithmetic rather than a units
+slip). The budget is spent in two parts:
+
+```text
+target                        25.0 ms
+- pure decode step           -21.18 ms      # already 85% of the budget
+= left for prefill              3.82 ms
+÷ cost per prefill token        0.0997 ms/token
+= largest chunk that fits         38 tokens  ->  scanned in steps of 32  ->  chunk = 32
+
+check at chunk = 2048:   21.18 + 0.0997 × 2048 = 225.4 ms   (9.0× the 25 ms budget)
+```
+
+Two consequences follow directly:
+
+- The result is dominated by `base_decode_ms`, not by the choice of `k`. With a pure decode
+  step of 21.18 ms, only ~15% of a 25 ms budget is available for prefill at all, so *no*
+  chunking coefficient would make chunk=2048 fit. The library defaults land on 2048 only
+  because their `base_decode_ms = 12 ms` leaves 13 ms — more than half the budget.
+- Because the model is a line anchored at the measured chunk=512 point, chunk=32 is a
+  short extrapolation: real small chunks carry fixed per-kernel launch overhead that a linear
+  model does not capture, so the true step at chunk=32 is likely a little above 24.4 ms. The
+  engineering reading is therefore not "use chunk=32" but "a 25 ms per-step target is close to
+  incompatible with chunked prefill on this hardware" — loosen it and the tuner returns
+  64/160/384, or tighten it and it reports `feasible=False`.
+
 > This is what the `feasible` flag on `tune()` reports: tighten the target further (24 ms, for
 > instance) and it states that no chunk meets the budget instead of returning an
 > unreachable one.

@@ -81,6 +81,32 @@ def test_from_gpu_profile_uses_measured_values():
           f"实测建议 chunk={measured.chunk_size} vs 示例建议 {assumed.chunk_size}")
 
 
+def test_calibrated_chunk_size_arithmetic_matches_docs():
+    """
+    README 与 docs/gpu_calibration.md 用一段算式解释了"同一份 25ms 预算，
+    为什么标定后是 chunk=32 而不是默认的 2048"。这里把那段算式钉死：
+    参数一旦变动而文档没跟着改，测试就会失败。
+    """
+    target = 25.0
+    t = ChunkedPrefillTuner.from_gpu_profile(target_decode_ms=target)
+    base, k = t.base_decode, t.k
+
+    # 纯 decode 单步已吃掉大部分预算，只剩很小一块留给 prefill（文档写 3.82ms）
+    left = target - base
+    assert 3.5 < left < 4.2, f"剩余预算 {left:.2f}ms 与文档中的 3.82ms 不符"
+    # 换算成 token 数（文档写 ~38），按扫描步长 32 取整后得到 32
+    assert 35 < left / k < 42, f"{left / k:.1f} tokens 与文档中的 ~38 不符"
+    assert t.tune(max_chunk=2048, step=32).chunk_size == 32
+
+    # chunk=2048 会把单步推到预算的约 9 倍（文档写 225ms / 9.0x）
+    step_2048 = t.decode_step_ms(2048)
+    assert 220 < step_2048 < 230, f"chunk=2048 单步 {step_2048:.1f}ms 与文档的 225ms 不符"
+    assert 8.5 < step_2048 / target < 9.5
+    print("[PASS] test_calibrated_chunk_size_arithmetic_matches_docs",
+          f"base={base:.2f}ms k={k:.4f} -> chunk=32; "
+          f"chunk=2048={step_2048:.1f}ms ({step_2048 / target:.1f}x budget)")
+
+
 def test_from_gpu_profile_missing_file_raises():
     try:
         ChunkedPrefillTuner.from_gpu_profile(path="/nonexistent/gpu_profile.json")
@@ -146,6 +172,7 @@ if __name__ == "__main__":
     test_tune_picks_largest_feasible_chunk()
     test_tune_reports_infeasible_instead_of_silently_returning_32()
     test_from_gpu_profile_uses_measured_values()
+    test_calibrated_chunk_size_arithmetic_matches_docs()
     test_from_gpu_profile_missing_file_raises()
     test_ratio_analyzer_says_decode_dominates()
     test_cpu_rhythm_tracer_summary()

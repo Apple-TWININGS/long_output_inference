@@ -1,4 +1,4 @@
-# Long Output Inference
+﻿# Long Output Inference
 
 [![CI](https://github.com/Apple-TWININGS/long_output_inference/actions/workflows/ci.yml/badge.svg)](https://github.com/Apple-TWININGS/long_output_inference/actions/workflows/ci.yml)
 
@@ -11,7 +11,7 @@ shape in four specific ways, and this repo ships an independently replaceable
 component for each one: **long-output-aware scheduling**, **prefill/decode
 decoupling**, **KV lifecycle management**, and **long-horizon task/quality control**.
 
-Everything is measured, not asserted: 41 regression tests, a reproducibility guard in
+Everything is measured, not asserted: 42 regression tests, a reproducibility guard in
 CI, and parameters calibrated against real hardware.
 
 ---
@@ -36,7 +36,7 @@ CI, and parameters calibrated against real hardware.
   `ChunkedPrefillTuner.from_gpu_profile()` loads measured parameters directly.
 - **Quality thresholds calibrated on real model output**, with a companion script that
   re-calibrates against your own model and corpus.
-- **Engineered for reproducibility**: 41 regression tests, deterministic simulation
+- **Engineered for reproducibility**: 42 regression tests, deterministic simulation
   (fixed seeds, virtual clock), a CI guard that fails the build if the numbers in the
   docs stop matching what the code produces, and a pip-installable package whose core
   has **zero third-party dependencies**.
@@ -196,6 +196,13 @@ max_concurrency(80 GB) = ⌊80 × 0.9 × 1024³ / (128 KiB × 8192)⌋ = 72
 The `H_kv` factor is what makes GQA matter: an 8B model with 8 KV heads costs 1.0 GiB
 at 8K context, while the same size without GQA costs 4.0 GiB.
 
+> **Two parameters in this table are hardware-specific, not universal**: `base_decode_ms`
+> and `k` in formula 12 (the per-token prefill cost folded into a decode step). The library
+> ships illustrative defaults so it stays dependency-free; [§5](#5-real-hardware-calibration-a800-80-gb)
+> reports values measured on an A800, where the calibrated coefficient is ~25× the default
+> and the recommended chunk size therefore lands two orders of magnitude lower. The
+> arithmetic behind that shift is spelled out there.
+
 ---
 
 ## Results
@@ -299,6 +306,20 @@ configuration substantially. With a 25 ms per-step budget:
 |:---|---:|
 | Library default parameters | 2048 |
 | Calibrated on A800 measurements | **32** |
+
+**Why 32 and not 2048 — the arithmetic, so you can check it.** At the measured
+`base_decode_ms = 21.18 ms`, a pure decode step already consumes 85% of the 25 ms budget,
+leaving only `25 − 21.18 = 3.82 ms` for prefill work to fit into. At the measured cost of
+`k = 0.0997 ms` per prefill token that is `3.82 / 0.0997 ≈ 38` tokens, so the largest chunk
+that still meets the budget is 32. A 2048-token chunk would add `0.0997 × 2048 ≈ 204 ms` of
+prefill to *every* decode step, giving a 225 ms step — nine times the budget, at which point
+the "decode budget" no longer constrains anything real. The two orders of magnitude between
+the two rows above are therefore not a units mistake: they are what happens when a 25 ms
+per-step target meets a per-token prefill cost that is ~25× larger than the illustrative
+default assumes. The practical reading is that on this hardware a 25 ms target is close to
+incompatible with chunked prefill at any useful chunk size; loosen the target (30–60 ms) and
+the tuner returns 64–384, or tighten it further and it reports `feasible=False` rather than
+handing back an unreachable configuration.
 
 `ChunkedPrefillTuner.from_gpu_profile()` loads measured parameters directly, so
 production deployments can pick up hardware-calibrated values while the library keeps
