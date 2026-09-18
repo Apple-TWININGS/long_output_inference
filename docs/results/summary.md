@@ -1,9 +1,7 @@
 # 实验结果汇总（自动生成，请勿手工编辑）
 
-- 生成时间：`2026-09-18T02:53:13+00:00`
-- 运行环境：Python 3.14.4 / win32
-- 模拟时钟：1 decode step = 20 ms（虚拟时间，结果确定可复现）
-- 原始数据：`docs/results/experiment_results.json`
+- 模拟时钟：1 decode step = 20 ms（虚拟时间，结果确定可复现，与运行平台无关）
+- 原始数据：`docs/results/experiment_results.json`（含生成时间与运行环境）
 
 重新生成：`python scripts/run_all_experiments.py && python scripts/render_results_md.py`
 

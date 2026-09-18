@@ -1,5 +1,7 @@
 # Long Output Inference
 
+[![CI](https://github.com/Apple-TWININGS/long_output_inference/actions/workflows/ci.yml/badge.svg)](https://github.com/Apple-TWININGS/long_output_inference/actions/workflows/ci.yml)
+
 这个仓库不是为了复现某个论文。它是为了解决一个真实问题：
 当你的模型需要写一篇8000字的小说，而你该怎么改。
 
@@ -30,6 +32,9 @@ python scripts/render_results_md.py
 
 # 3) 跑全部回归测试（39 个用例，覆盖各层的已知缺陷）
 python -m pytest
+
+# 4) 校验"文档里的数字"与"代码跑出来的数字"一致（CI 也跑这一步）
+python scripts/check_results_drift.py
 ```
 
 也可以单独跑某一层：
@@ -187,3 +192,15 @@ KV 预算动作: allow×4, swap×1       kernel: flash_attn×1, flash_attn_varle
   经 `scripts/render_results_md.py` 渲染进 `docs/results/summary.md`，不手抄
 - **可复现**：模拟走虚拟时钟（1 step = 20ms），不用墙钟，固定随机种子，
   同一份负载必然得到同一组数字
+
+### 这条承诺由 CI 守住
+
+`.github/workflows/ci.yml` 每次 push / PR 都会：
+
+1. 跑 39 个回归用例（Python 3.10 与 3.13 双版本）
+2. 重跑全部实验，校验结果与已提交的 JSON 一致（易变字段如时间戳、平台已剔除）
+3. 重新渲染 Markdown，校验与 `docs/results/summary.md` 逐字节一致
+4. 校验 `scripts/*.sh` 是 LF 换行且能被 `bash` 执行
+
+也就是说：**谁改了模型参数却忘了更新文档（或反过来），CI 会直接红**。
+本地可以随时用 `python scripts/check_results_drift.py` 复现这项检查。

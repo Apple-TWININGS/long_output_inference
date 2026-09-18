@@ -75,10 +75,11 @@ def stable_ref(text: str, n: int = 12) -> str:
 
 class NovelPipeline:
     def __init__(self, model: str = "mock-8b", max_tokens: int = 8192,
-                 seed: int = 20240903):
+                 seed: int = 20240903, verbose: bool = False):
         self.model = model
         self.max_tokens = max_tokens
         self.seed = seed
+        self.verbose = verbose          # 由调用方控制，CI 里保持安静
         self.outline_gen = OutlineGenerator()
         self.ckpt = CheckpointableGenerator(checkpoint_interval=1024)
         self.length_est = DynamicLengthEstimator()
@@ -143,7 +144,8 @@ class NovelPipeline:
             # 3. 质量监控（重复 / 停滞检测）
             qrep = self.quality.check(seg, recent_tokens=list(seg[-64:]))
             if qrep.degraded:
-                print(f"  [quality] 章节 {ch.title} 退化: {qrep.reason} → 提前截断")
+                if self.verbose:
+                    print(f"  [quality] 章节 {ch.title} 退化: {qrep.reason} → 提前截断")
                 break
 
             # 4. KV 生命周期：上下文每增长 1024 tokens 就多占一个 KV block，
@@ -163,10 +165,12 @@ class NovelPipeline:
             action = self.budget.evaluate(used_tokens=tokens)
             action_hist[action.value] += 1
             if action is BudgetAction.SWAP:
-                print(f"  [kv] 水位 {self.budget.ratio(tokens):.0%} ≥ "
-                      f"{self.budget.swap_threshold:.0%} → swap/offload 到 CPU/磁盘")
+                if self.verbose:
+                    print(f"  [kv] 水位 {self.budget.ratio(tokens):.0%} ≥ "
+                          f"{self.budget.swap_threshold:.0%} → swap/offload 到 CPU/磁盘")
             elif action is BudgetAction.ABORT:
-                print(f"  [kv] 水位 {self.budget.ratio(tokens):.0%} → abort，截断生成")
+                if self.verbose:
+                    print(f"  [kv] 水位 {self.budget.ratio(tokens):.0%} → abort，截断生成")
                 break
 
             # 6. kernel 选择（按当前累计长度，含 2048 的 prompt 前缀）
@@ -215,7 +219,8 @@ class NovelPipeline:
 
 def collect(verbose: bool = True) -> dict:
     """跑一次端到端 pipeline，返回可序列化的结果（供统一实验运行器调用）。"""
-    res = NovelPipeline(max_tokens=8192).generate("写一篇关于深海探索的科幻短篇小说")
+    res = NovelPipeline(max_tokens=8192, verbose=verbose).generate(
+        "写一篇关于深海探索的科幻短篇小说")
     if verbose:
         print("=== 端到端小说生成 pipeline ===")
         print("outline:", res["outline"])

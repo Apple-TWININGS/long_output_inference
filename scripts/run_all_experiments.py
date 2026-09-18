@@ -75,16 +75,18 @@ def main(argv=None) -> int:
     t_start = time.time()
 
     for title, module_name in EXPERIMENTS:
-        print(f"\n{'=' * 78}\n=== {title}  [{module_name}]\n{'=' * 78}")
+        if verbose:
+            print(f"\n{'=' * 78}\n=== {title}  [{module_name}]\n{'=' * 78}")
         t0 = time.time()
         try:
             mod = importlib.import_module(module_name)
             payload = mod.collect(verbose=verbose)
             results[module_name] = _jsonable(payload)
-            print(f"--- OK  ({time.time() - t0:.2f}s)")
+            if verbose:
+                print(f"--- OK  ({time.time() - t0:.2f}s)")
         except Exception as exc:                      # noqa: BLE001
             failures.append({"module": module_name, "error": repr(exc)})
-            print(f"--- FAILED: {exc!r}")
+            print(f"--- FAILED [{module_name}]: {exc!r}")
 
     report = {
         "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -97,13 +99,20 @@ def main(argv=None) -> int:
     }
 
     os.makedirs(os.path.dirname(args.out), exist_ok=True)
-    with open(args.out, "w", encoding="utf-8") as f:
+    # newline="\n"：Windows 上 Python 文本模式会把 \n 转成 CRLF，
+    # 导致工作区文件与仓库内（.gitattributes 规定 LF）字节不一致。
+    with open(args.out, "w", encoding="utf-8", newline="\n") as f:
         json.dump(report, f, ensure_ascii=False, indent=2)
 
     print(f"\n{'=' * 78}")
     print(f"共 {len(EXPERIMENTS)} 个实验，失败 {len(failures)} 个，"
           f"耗时 {report['wall_time_s']}s")
-    print(f"结果已写入: {os.path.relpath(args.out, _ROOT)}")
+    # Windows 上输出路径可能在不同盘符，relpath 会抛 ValueError
+    try:
+        shown = os.path.relpath(args.out, _ROOT)
+    except ValueError:
+        shown = args.out
+    print(f"结果已写入: {shown}")
     for f_ in failures:
         print(f"  ✗ {f_['module']}: {f_['error']}")
     return 1 if failures else 0

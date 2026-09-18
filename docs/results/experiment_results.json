@@ -1,9 +1,9 @@
 {
-  "generated_at": "2026-09-18T02:53:13+00:00",
+  "generated_at": "2026-09-18T03:34:17+00:00",
   "python": "3.14.4",
   "platform": "win32",
   "step_ms": 20.0,
-  "wall_time_s": 10.85,
+  "wall_time_s": 14.46,
   "failures": [],
   "experiments": {
     "01_batch_scheduler.benchmarks.benchmark_tail_latency": {
@@ -599,7 +599,7 @@
         "outline": "[{\"title\": \"第1章\", \"target\": 1500}, {\"title\": \"第2章\", \"target\": 1500}, {\"title\": \"第3章\", \"target\": 1500}, {\"title\": \"第4章\", \"target\": 1500}, {\"title\": \"第5章\", \"target\": 1500}]",
         "tokens": 7534,
         "progress": 0.92,
-        "elapsed_s": 0.005,
+        "elapsed_s": 0.01,
         "checkpoints": 5,
         "checkpoint_steps": [
           1505,

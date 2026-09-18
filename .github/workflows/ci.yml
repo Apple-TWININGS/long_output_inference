@@ -1,0 +1,74 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    name: 回归测试 + 结果漂移校验
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # 代码用了 `X | None` 的运行时注解，需要 3.10+
+        python-version: ["3.10", "3.13"]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: 安装依赖
+        run: python -m pip install --upgrade pip pytest
+
+      - name: 回归测试（39 个用例）
+        run: python -m pytest -q
+
+      - name: 跑全部实验
+        run: python scripts/run_all_experiments.py
+
+      - name: 渲染结果表
+        run: python scripts/render_results_md.py
+
+      - name: 校验文档数字未漂移
+        # 核心承诺：README / docs 里的每个数字都能由代码跑出来。
+        # 有人改了模型参数却忘了更新文档（或反之）时，这一步会失败。
+        run: python scripts/check_results_drift.py
+
+      - name: 确认结果文件已提交（工作区无未跟踪改动）
+        run: |
+          if [ -n "$(git status --porcelain docs/results)" ]; then
+            echo "::error::docs/results 有未提交的改动，请提交实验结果"
+            git status --porcelain docs/results
+            git --no-pager diff --stat docs/results
+            exit 1
+          fi
+
+  bash-scripts:
+    name: bash 脚本可执行性（Linux）
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install pytest
+      - name: 语法检查
+        run: |
+          for f in scripts/*.sh; do
+            bash -n "$f" || exit 1
+          done
+      - name: 确认脚本是 LF 换行（CRLF 会导致 bad interpreter）
+        run: |
+          if grep -rlU $'\r' scripts/*.sh; then
+            echo "::error::scripts/*.sh 含 CRLF，Linux 上无法执行"
+            exit 1
+          fi
+          echo "OK：全部为 LF"
+      - name: 实跑 simulate_long_tail.sh
+        run: bash scripts/simulate_long_tail.sh

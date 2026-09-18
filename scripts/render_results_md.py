@@ -39,11 +39,12 @@ def render(report: dict) -> str:
     L = []
     L.append("# 实验结果汇总（自动生成，请勿手工编辑）")
     L.append("")
-    L.append(f"- 生成时间：`{report['generated_at']}`")
-    L.append(f"- 运行环境：Python {report['python']} / {report['platform']}")
+    # 这里刻意不写"生成时间 / 运行环境"——它们每次运行都不同，
+    # 会让 CI 的"结果未漂移"校验永远失败。时间与环境见 JSON 的元数据字段。
     L.append(f"- 模拟时钟：1 decode step = {report['step_ms']:.0f} ms（虚拟时间，"
-             f"结果确定可复现）")
-    L.append(f"- 原始数据：`docs/results/experiment_results.json`")
+             f"结果确定可复现，与运行平台无关）")
+    L.append(f"- 原始数据：`docs/results/experiment_results.json`"
+             f"（含生成时间与运行环境）")
     L.append("")
     L.append("重新生成：`python scripts/run_all_experiments.py && "
              "python scripts/render_results_md.py`")
@@ -227,7 +228,9 @@ def main() -> int:
         report = json.load(f)
     md = render(report)
     os.makedirs(os.path.dirname(OUT_MD), exist_ok=True)
-    with open(OUT_MD, "w", encoding="utf-8") as f:
+    # newline="\n"：保持与仓库内（.gitattributes 规定 LF）一致，
+    # 避免 Windows 上写出 CRLF 造成工作区与远程字节不同。
+    with open(OUT_MD, "w", encoding="utf-8", newline="\n") as f:
         f.write(md)
     print(f"已渲染 {os.path.relpath(OUT_MD, _ROOT)}（{len(md)} 字符）")
     return 0
