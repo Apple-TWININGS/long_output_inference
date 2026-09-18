@@ -55,6 +55,17 @@ def wait_ready(port: int, timeout: int = 600) -> None:
     raise SystemExit("等待 vLLM 服务超时")
 
 
+def served_model_name(port: int) -> str:
+    """从 /v1/models 取服务实际加载的模型名，避免手填错。"""
+    try:
+        with urllib.request.urlopen(f"{HOST}:{port}/v1/models", timeout=10) as r:
+            data = json.loads(r.read().decode())
+        return data["data"][0]["id"]
+    except Exception as exc:                          # noqa: BLE001
+        print(f"（取模型名失败，回退到 'default': {exc!r}）", file=sys.stderr)
+        return "default"
+
+
 def stream_completion(port: int, prompt: str, max_tokens: int,
                       temperature: float = 0.7, model: str | None = None,
                       record: list | None = None) -> dict:
@@ -68,12 +79,15 @@ def stream_completion(port: int, prompt: str, max_tokens: int,
         "max_tokens": max_tokens,
         "temperature": temperature,
         "stream": True,
+        # 打开 usage，才能知道这次 prefill 到底有多少 token
+        "stream_options": {"include_usage": True},
     }
     data = json.dumps(body).encode()
     req = urllib.request.Request(f"{HOST}:{port}/v1/completions", data=data,
                                  headers={"Content-Type": "application/json"})
 
     times, text = [], []
+    usage = {}
     t0 = time.perf_counter()
     with urllib.request.urlopen(req, timeout=600) as resp:
         for raw in resp:
@@ -87,6 +101,8 @@ def stream_completion(port: int, prompt: str, max_tokens: int,
                 obj = json.loads(payload)
             except json.JSONDecodeError:
                 continue
+            if obj.get("usage"):
+                usage = obj["usage"]
             for ch in obj.get("choices", []):
                 piece = ch.get("text", "")
                 if piece:
@@ -95,7 +111,9 @@ def stream_completion(port: int, prompt: str, max_tokens: int,
 
     itl = [(times[i] - times[i - 1]) * 1000.0 for i in range(1, len(times))]
     out = {"itl_ms": itl, "ttft_ms": (times[0] * 1000.0) if times else None,
-           "n_tokens": len(times), "text": "".join(text)}
+           "n_tokens": len(times), "text": "".join(text),
+           "prompt_tokens": usage.get("prompt_tokens"),
+           "completion_tokens": usage.get("completion_tokens")}
     if record is not None:
         record.append(out)
     return out
@@ -122,6 +140,17 @@ def make_prompt(n_words: int) -> str:
     return (base * (n_words // 10 + 1))[:n_words * 2] + "\n\n请续写这一段，要求细节丰富、不断重复。"
 
 
+def make_interferer_prompt(chars: int) -> str:
+    """
+    干扰请求的 prompt：用**真实文本**重复，而不是一堆 'x'。
+    原因：连续相同字符会被 BPE 压成很少的 token，"prompt 很大"是假象——
+    实测时必须以服务返回的 usage.prompt_tokens 为准。
+    """
+    base = ("在一座被风暴围困的灯塔里，守塔人记录着每一次潮汐与灯影的变化。"
+            "海面上传来断续的汽笛声，像是有人在雾里寻找归途。")
+    return (base * (chars // len(base) + 1))[:chars]
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int, default=8000)
@@ -134,6 +163,9 @@ def main(argv=None) -> int:
     args = ap.parse_args(argv)
 
     wait_ready(args.port)
+    if not args.model:
+        args.model = served_model_name(args.port)
+    print(f"服务模型: {args.model}")
 
     # ---------- A. 纯 decode ----------
     print("\n[A] 纯 decode 基线 ...")
@@ -154,11 +186,12 @@ def main(argv=None) -> int:
     th.start()
     time.sleep(0.6)                                   # 让 decode 先稳定跑一会儿
     iters = []
+    interferer_log: list = []
     for _ in range(args.interferers):
         it = threading.Thread(
             target=stream_completion,
-            args=(args.port, "x" * args.interferer_prompt_chars, 8),
-            kwargs={"model": args.model},
+            args=(args.port, make_interferer_prompt(args.interferer_prompt_chars), 8),
+            kwargs={"model": args.model, "record": interferer_log},
         )
         it.start()
         iters.append(it)
@@ -167,8 +200,10 @@ def main(argv=None) -> int:
     th.join()
     b = holder[0]
     B = summarize("B_interleaved", [b["itl_ms"]])
+    B["interferer_prompt_tokens"] = [x.get("prompt_tokens") for x in interferer_log]
     print(f"    TTFT={b['ttft_ms']:.1f}ms  n={b['n_tokens']}  "
           f"ITL P50={B['itl_p50_ms']:.2f}ms P99={B['itl_p99_ms']:.2f}ms")
+    print(f"    干扰请求的 prompt token 数: {B['interferer_prompt_tokens']}")
 
     # ---------- C. 并发 decode ----------
     print(f"\n[C] {args.concurrent} 路并发 decode ...")
