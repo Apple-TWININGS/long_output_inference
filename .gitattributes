@@ -1,0 +1,8 @@
+# 统一换行符：仓库内一律用 LF。
+# 否则 Windows 上签出的 scripts/*.sh 会带 CRLF，在 Linux/WSL 里直接跑不起来
+# （报错形如 `bash: scripts/xxx.sh: /bin/bash^M: bad interpreter`）。
+* text=auto eol=lf
+
+*.png binary
+*.jpg binary
+*.mp4 binary

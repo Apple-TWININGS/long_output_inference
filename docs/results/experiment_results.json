@@ -1,0 +1,653 @@
+{
+  "generated_at": "2026-09-18T02:53:13+00:00",
+  "python": "3.14.4",
+  "platform": "win32",
+  "step_ms": 20.0,
+  "wall_time_s": 10.85,
+  "failures": [],
+  "experiments": {
+    "01_batch_scheduler.benchmarks.benchmark_tail_latency": {
+      "experiment": "tail_latency",
+      "scenarios": [
+        {
+          "scenario": "burst_long_tail",
+          "params": {
+            "batch_size": 6,
+            "kv_blocks": 8192,
+            "n_long": 4,
+            "n_short": 32,
+            "step_ms": 20.0
+          },
+          "results": [
+            {
+              "name": "v1 FCFS",
+              "steps": 10496,
+              "makespan_s": 209.92,
+              "submitted": 36,
+              "completed": 36,
+              "unfinished": 0,
+              "short_n": 32,
+              "short_P50_ms": 148480.0,
+              "short_P99_ms": 209920.0,
+              "long_n": 4,
+              "long_P50_ms": 163840.0,
+              "long_P99_ms": 163840.0,
+              "kv_peak_blocks": 2694,
+              "kv_over_budget_steps": 0,
+              "preemptions": 0,
+              "skipped_admissions": 0,
+              "scheduler_stats": {
+                "waiting": 0,
+                "running": 0,
+                "kv_used_blocks": 0,
+                "kv_peak_blocks": 2694,
+                "skipped_admissions": 0,
+                "preemptions": 0
+              }
+            },
+            {
+              "name": "v2 LongOutputAware",
+              "steps": 12544,
+              "makespan_s": 250.88,
+              "submitted": 36,
+              "completed": 36,
+              "unfinished": 0,
+              "short_n": 32,
+              "short_P50_ms": 20480.0,
+              "short_P99_ms": 102400.0,
+              "long_n": 4,
+              "long_P50_ms": 245760.0,
+              "long_P99_ms": 250880.0,
+              "kv_peak_blocks": 2548,
+              "kv_over_budget_steps": 0,
+              "preemptions": 0,
+              "skipped_admissions": 0,
+              "scheduler_stats": {
+                "waiting": 0,
+                "running": 0,
+                "kv_used_blocks": 0,
+                "kv_peak_blocks": 2548,
+                "skipped_admissions": 0,
+                "preemptions": 0,
+                "kv_headroom": 256,
+                "kv_limit": 7936
+              }
+            },
+            {
+              "name": "v3 AgingPriority",
+              "steps": 10240,
+              "makespan_s": 204.8,
+              "submitted": 36,
+              "completed": 36,
+              "unfinished": 0,
+              "short_n": 32,
+              "short_P50_ms": 20480.0,
+              "short_P99_ms": 189440.0,
+              "long_n": 4,
+              "long_P50_ms": 204800.0,
+              "long_P99_ms": 204800.0,
+              "kv_peak_blocks": 2518,
+              "kv_over_budget_steps": 0,
+              "preemptions": 0,
+              "skipped_admissions": 0,
+              "scheduler_stats": {
+                "waiting": 0,
+                "running": 0,
+                "kv_used_blocks": 0,
+                "kv_peak_blocks": 2518,
+                "skipped_admissions": 0,
+                "preemptions": 0,
+                "kv_headroom": 256,
+                "kv_limit": 7936,
+                "aging_tokens_per_s": 50.0,
+                "force_admit_age": 30.0
+              }
+            },
+            {
+              "name": "v4 DynamicBatch",
+              "steps": 13263,
+              "makespan_s": 265.26,
+              "submitted": 36,
+              "completed": 36,
+              "unfinished": 0,
+              "short_n": 32,
+              "short_P50_ms": 20480.0,
+              "short_P99_ms": 161400.0,
+              "long_n": 4,
+              "long_P50_ms": 204760.0,
+              "long_P99_ms": 265260.0,
+              "kv_peak_blocks": 2284,
+              "kv_over_budget_steps": 0,
+              "preemptions": 0,
+              "skipped_admissions": 0,
+              "scheduler_stats": {
+                "waiting": 0,
+                "running": 0,
+                "kv_used_blocks": 0,
+                "kv_peak_blocks": 2284,
+                "skipped_admissions": 0,
+                "preemptions": 0,
+                "kv_headroom": 256,
+                "kv_limit": 7936,
+                "aging_tokens_per_s": 50.0,
+                "force_admit_age": 30.0,
+                "low_priority": 0,
+                "long_req_threshold": 4096
+              }
+            }
+          ]
+        },
+        {
+          "scenario": "sustained_short_pressure",
+          "params": {
+            "batch_size": 6,
+            "kv_blocks": 8192,
+            "n_long": 2,
+            "n_short": 500,
+            "arrival_gap_steps": 60,
+            "max_steps": 30000,
+            "step_ms": 20.0
+          },
+          "results": [
+            {
+              "name": "v1 FCFS",
+              "steps": 30000,
+              "makespan_s": 600.0,
+              "submitted": 502,
+              "completed": 222,
+              "unfinished": 280,
+              "short_n": 220,
+              "short_P50_ms": 186240.0,
+              "short_P99_ms": 337120.0,
+              "long_n": 2,
+              "long_P50_ms": 163840.0,
+              "long_P99_ms": 163840.0,
+              "kv_peak_blocks": 1670,
+              "kv_over_budget_steps": 0,
+              "preemptions": 0,
+              "skipped_admissions": 0,
+              "scheduler_stats": {
+                "waiting": 274,
+                "running": 6,
+                "kv_used_blocks": 504,
+                "kv_peak_blocks": 1670,
+                "skipped_admissions": 0,
+                "preemptions": 0
+              }
+            },
+            {
+              "name": "v2 LongOutputAware",
+              "steps": 30000,
+              "makespan_s": 600.0,
+              "submitted": 502,
+              "completed": 389,
+              "unfinished": 113,
+              "short_n": 389,
+              "short_P50_ms": 11600.0,
+              "short_P99_ms": 241600.0,
+              "long_n": 0,
+              "long_P50_ms": 0.0,
+              "long_P99_ms": 0.0,
+              "kv_peak_blocks": 486,
+              "kv_over_budget_steps": 0,
+              "preemptions": 0,
+              "skipped_admissions": 0,
+              "scheduler_stats": {
+                "waiting": 107,
+                "running": 6,
+                "kv_used_blocks": 216,
+                "kv_peak_blocks": 486,
+                "skipped_admissions": 0,
+                "preemptions": 0,
+                "kv_headroom": 256,
+                "kv_limit": 7936
+              }
+            },
+            {
+              "name": "v3 AgingPriority",
+              "steps": 30000,
+              "makespan_s": 600.0,
+              "submitted": 502,
+              "completed": 222,
+              "unfinished": 280,
+              "short_n": 220,
+              "short_P50_ms": 186240.0,
+              "short_P99_ms": 337120.0,
+              "long_n": 2,
+              "long_P50_ms": 194560.0,
+              "long_P99_ms": 194560.0,
+              "kv_peak_blocks": 1638,
+              "kv_over_budget_steps": 0,
+              "preemptions": 0,
+              "skipped_admissions": 0,
+              "scheduler_stats": {
+                "waiting": 274,
+                "running": 6,
+                "kv_used_blocks": 504,
+                "kv_peak_blocks": 1638,
+                "skipped_admissions": 0,
+                "preemptions": 0,
+                "kv_headroom": 256,
+                "kv_limit": 7936,
+                "aging_tokens_per_s": 50.0,
+                "force_admit_age": 30.0
+              }
+            },
+            {
+              "name": "v4 DynamicBatch",
+              "steps": 30000,
+              "makespan_s": 600.0,
+              "submitted": 502,
+              "completed": 222,
+              "unfinished": 280,
+              "short_n": 220,
+              "short_P50_ms": 186240.0,
+              "short_P99_ms": 335320.0,
+              "long_n": 2,
+              "long_P50_ms": 194740.0,
+              "long_P99_ms": 209560.0,
+              "kv_peak_blocks": 1548,
+              "kv_over_budget_steps": 0,
+              "preemptions": 0,
+              "skipped_admissions": 0,
+              "scheduler_stats": {
+                "waiting": 274,
+                "running": 6,
+                "kv_used_blocks": 507,
+                "kv_peak_blocks": 1548,
+                "skipped_admissions": 0,
+                "preemptions": 0,
+                "kv_headroom": 256,
+                "kv_limit": 7936,
+                "aging_tokens_per_s": 50.0,
+                "force_admit_age": 30.0,
+                "low_priority": 0,
+                "long_req_threshold": 4096
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "02_prefill_decode_cpu_gpu.experiments.tune_chunk_size": {
+      "experiment": "chunk_size_tuning",
+      "params": {
+        "base_decode_ms": 12.0,
+        "k": 0.004,
+        "target_decode_ms": 25.0
+      },
+      "scan": [
+        {
+          "chunk": 32,
+          "decode_step_ms": 12.13,
+          "prefill_overhead": 1.8,
+          "prefill_total_ms": 324.0,
+          "meets_target": true
+        },
+        {
+          "chunk": 64,
+          "decode_step_ms": 12.26,
+          "prefill_overhead": 1.4,
+          "prefill_total_ms": 252.0,
+          "meets_target": true
+        },
+        {
+          "chunk": 128,
+          "decode_step_ms": 12.51,
+          "prefill_overhead": 1.2,
+          "prefill_total_ms": 216.0,
+          "meets_target": true
+        },
+        {
+          "chunk": 256,
+          "decode_step_ms": 13.02,
+          "prefill_overhead": 1.1,
+          "prefill_total_ms": 198.0,
+          "meets_target": true
+        },
+        {
+          "chunk": 512,
+          "decode_step_ms": 14.05,
+          "prefill_overhead": 1.05,
+          "prefill_total_ms": 189.0,
+          "meets_target": true
+        },
+        {
+          "chunk": 1024,
+          "decode_step_ms": 16.1,
+          "prefill_overhead": 1.025,
+          "prefill_total_ms": 184.5,
+          "meets_target": true
+        },
+        {
+          "chunk": 2048,
+          "decode_step_ms": 20.19,
+          "prefill_overhead": 1.012,
+          "prefill_total_ms": 182.2,
+          "meets_target": true
+        }
+      ],
+      "best": {
+        "chunk_size": 2048,
+        "expected_decode_step_ms": 20.19,
+        "prefill_overhead_ratio": 1.012,
+        "feasible": true
+      }
+    },
+    "02_prefill_decode_cpu_gpu.experiments.compare_disaggregated": {
+      "experiment": "prefill_decode_disaggregation",
+      "params": {
+        "input_len": 2048,
+        "output_len": 8192,
+        "decode_budget_ms": 25.0,
+        "seed": 0,
+        "model_assumption": {
+          "interleaved": {
+            "mean": 28.0,
+            "sd": 8.0,
+            "prefill_ms": 180.0,
+            "desc": "prefill 与 decode 在同一 GPU 交织，decode 被大块计算抢占"
+          },
+          "disaggregated": {
+            "mean": 16.0,
+            "sd": 2.0,
+            "prefill_ms": 200.0,
+            "desc": "prefill 在专用节点，decode 节点节奏稳定（prefill 略慢：跨节点传 KV）"
+          }
+        }
+      },
+      "results": [
+        {
+          "mode": "interleaved",
+          "desc": "prefill 与 decode 在同一 GPU 交织，decode 被大块计算抢占",
+          "assumed_model": {
+            "mean_ms": 28.0,
+            "sd_ms": 8.0,
+            "prefill_ms": 180.0,
+            "seed": 0
+          },
+          "decode_steps": 8192,
+          "decode_p50_ms": 27.99,
+          "decode_p95_ms": 41.18,
+          "decode_p99_ms": 46.54,
+          "decode_sd_ms": 8.0,
+          "decode_total_ms": 229594.2,
+          "decode_total_s": 229.6,
+          "prefill_ms": 180.0,
+          "e2e_s": 229.8,
+          "prefill_ratio": 0.001,
+          "decode_ratio": 0.999,
+          "steps_over_budget": 5314,
+          "steps_over_budget_ratio": 0.6487
+        },
+        {
+          "mode": "disaggregated",
+          "desc": "prefill 在专用节点，decode 节点节奏稳定（prefill 略慢：跨节点传 KV）",
+          "assumed_model": {
+            "mean_ms": 16.0,
+            "sd_ms": 2.0,
+            "prefill_ms": 200.0,
+            "seed": 0
+          },
+          "decode_steps": 8192,
+          "decode_p50_ms": 16.0,
+          "decode_p95_ms": 19.3,
+          "decode_p99_ms": 20.64,
+          "decode_sd_ms": 2.0,
+          "decode_total_ms": 131126.6,
+          "decode_total_s": 131.1,
+          "prefill_ms": 200.0,
+          "e2e_s": 131.3,
+          "prefill_ratio": 0.002,
+          "decode_ratio": 0.998,
+          "steps_over_budget": 0,
+          "steps_over_budget_ratio": 0.0
+        }
+      ],
+      "verdict": {
+        "decode_total_reduction_pct": 42.9,
+        "decode_p99_reduction_pct": 55.7,
+        "over_budget_ratio_before": 0.6487,
+        "over_budget_ratio_after": 0.0
+      }
+    },
+    "03_kernel_degradation.experiments.kernel_degradation_scan": {
+      "experiment": "kernel_degradation_scan",
+      "params": {
+        "varlen_threshold": 4096,
+        "baseline_ms_at_4k": 8.0,
+        "naive_factor": 4.0,
+        "alert_ratio": 2.0
+      },
+      "kernel_choices": [
+        {
+          "seq_len": 512,
+          "recommended": "flash_attn",
+          "supports_varlen": false
+        },
+        {
+          "seq_len": 2048,
+          "recommended": "flash_attn",
+          "supports_varlen": false
+        },
+        {
+          "seq_len": 4096,
+          "recommended": "flash_attn",
+          "supports_varlen": false
+        },
+        {
+          "seq_len": 8192,
+          "recommended": "flash_attn_varlen",
+          "supports_varlen": true
+        },
+        {
+          "seq_len": 16384,
+          "recommended": "flash_attn_varlen",
+          "supports_varlen": true
+        },
+        {
+          "seq_len": 32768,
+          "recommended": "flash_attn_varlen",
+          "supports_varlen": true
+        }
+      ],
+      "fallback_detection": [
+        {
+          "seq_len": 512,
+          "baseline_ms": 1.0,
+          "alert_threshold_ms": 2.0,
+          "detected": {
+            "×1.5": false,
+            "×2.0": false,
+            "×4.0": true
+          }
+        },
+        {
+          "seq_len": 2048,
+          "baseline_ms": 4.0,
+          "alert_threshold_ms": 8.0,
+          "detected": {
+            "×1.5": false,
+            "×2.0": false,
+            "×4.0": true
+          }
+        },
+        {
+          "seq_len": 4096,
+          "baseline_ms": 8.0,
+          "alert_threshold_ms": 16.0,
+          "detected": {
+            "×1.5": false,
+            "×2.0": false,
+            "×4.0": true
+          }
+        },
+        {
+          "seq_len": 8192,
+          "baseline_ms": 16.0,
+          "alert_threshold_ms": 32.0,
+          "detected": {
+            "×1.5": false,
+            "×2.0": false,
+            "×4.0": true
+          }
+        },
+        {
+          "seq_len": 16384,
+          "baseline_ms": 32.0,
+          "alert_threshold_ms": 64.0,
+          "detected": {
+            "×1.5": false,
+            "×2.0": false,
+            "×4.0": true
+          }
+        },
+        {
+          "seq_len": 32768,
+          "baseline_ms": 64.0,
+          "alert_threshold_ms": 128.0,
+          "detected": {
+            "×1.5": false,
+            "×2.0": false,
+            "×4.0": true
+          }
+        }
+      ]
+    },
+    "05_kv_lifecycle.experiments.kv_capacity_scan": {
+      "experiment": "kv_capacity_scan",
+      "params": {
+        "seq_len": 8192,
+        "tokens_per_block": 1024,
+        "gpu_gb": 80.0,
+        "n_requests": 32,
+        "tokens_per_request": 8192,
+        "gpu_mb": 24576,
+        "cpu_mb": 131072,
+        "disk_mb": 524288,
+        "model": "llama3-8b (GQA, 8 kv heads)"
+      },
+      "model_table": [
+        {
+          "model": "llama3-8b (GQA, 8 kv heads)",
+          "kv_per_token_kib": 128.0,
+          "kv_gb_at_8k": 1.0,
+          "block_mib": 128.0,
+          "max_concurrency_80g": 72
+        },
+        {
+          "model": "llama2-7b (MHA, 32 kv heads)",
+          "kv_per_token_kib": 512.0,
+          "kv_gb_at_8k": 4.0,
+          "block_mib": 512.0,
+          "max_concurrency_80g": 18
+        },
+        {
+          "model": "llama3-70b (GQA, 8 kv heads)",
+          "kv_per_token_kib": 320.0,
+          "kv_gb_at_8k": 2.5,
+          "block_mib": 320.0,
+          "max_concurrency_80g": 28
+        },
+        {
+          "model": "llama2-70b (MHA, 64 kv heads)",
+          "kv_per_token_kib": 2560.0,
+          "kv_gb_at_8k": 20.0,
+          "block_mib": 2560.0,
+          "max_concurrency_80g": 3
+        }
+      ],
+      "cache_simulation": {
+        "total_blocks": 256,
+        "block_mib": 128.0,
+        "total_kv_gib": 32.0,
+        "accesses": 448,
+        "revived_blocks": 32,
+        "gpu_used_mb": 24576.0,
+        "cpu_used_mb": 9472.0,
+        "disk_used_mb": 0.0,
+        "gpu_blocks": 192,
+        "cpu_blocks": 74,
+        "disk_blocks": 0,
+        "hits": {
+          "gpu": 438,
+          "cpu": 10,
+          "disk": 0
+        },
+        "misses": 0,
+        "hit_rate": 1.0,
+        "dropped_mb": 0.0,
+        "migrated_blocks": 74
+      }
+    },
+    "06_integration_examples.end_to_end_novel_generation": {
+      "experiment": "end_to_end_novel_generation",
+      "params": {
+        "model": "mock-8b",
+        "max_tokens": 8192,
+        "tokens_per_block": 1024,
+        "model_shape": {
+          "num_layers": 32,
+          "num_kv_heads": 8,
+          "head_dim": 128
+        },
+        "gpu_mb": 512,
+        "cpu_mb": 2048,
+        "disk_mb": 4096
+      },
+      "result": {
+        "outline": "[{\"title\": \"第1章\", \"target\": 1500}, {\"title\": \"第2章\", \"target\": 1500}, {\"title\": \"第3章\", \"target\": 1500}, {\"title\": \"第4章\", \"target\": 1500}, {\"title\": \"第5章\", \"target\": 1500}]",
+        "tokens": 7534,
+        "progress": 0.92,
+        "elapsed_s": 0.005,
+        "checkpoints": 5,
+        "checkpoint_steps": [
+          1505,
+          3017,
+          4517,
+          6034,
+          7534
+        ],
+        "cache_stats": {
+          "gpu_used_mb": 512.0,
+          "cpu_used_mb": 640.0,
+          "disk_used_mb": 0.0,
+          "gpu_blocks": 4,
+          "cpu_blocks": 5,
+          "disk_blocks": 0,
+          "hits": {
+            "gpu": 0,
+            "cpu": 2,
+            "disk": 0
+          },
+          "misses": 0,
+          "hit_rate": 1.0,
+          "dropped_mb": 0.0
+        },
+        "kv_budget_actions": {
+          "allow": 4,
+          "swap": 1,
+          "recompute": 0,
+          "abort": 0
+        },
+        "kv_axis": {
+          "kv_mib_per_block": 128.0,
+          "tokens_per_block": 1024,
+          "kv_gb_at_max_tokens": 1.0
+        },
+        "migrated_blocks": 5,
+        "spilled_to_disk": 0,
+        "revived_blocks": 2,
+        "kernel_choices": {
+          "flash_attn": 1,
+          "flash_attn_varlen": 4
+        },
+        "quality": {
+          "repeat_score": 0.212,
+          "degraded": false
+        },
+        "text_chars": 15069
+      }
+    }
+  }
+}

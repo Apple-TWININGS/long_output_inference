@@ -1,0 +1,10 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.venv/
+venv/
+
+# 实验结果（docs/results/）是刻意提交的：README / docs 里的数字引用它们，
+# 删掉就没法追溯"文档里的数字是哪次实验跑出来的"。
