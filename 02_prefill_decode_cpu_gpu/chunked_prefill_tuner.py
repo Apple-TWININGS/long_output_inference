@@ -28,7 +28,9 @@ chunked_prefill_tuner.py — 针对长 decode 场景自动调 chunked prefill �
 prefill 每多一个 token 都在往 decode 的步长上加约 0.1ms 的可见成本。
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+import json
+import os
 
 
 @dataclass
@@ -100,3 +102,62 @@ class ChunkedPrefillTuner:
             feasible=True,
             scanned=tuple(self.scan(max_chunk, step)),
         )
+
+    # ---------- 用真实 GPU 实测数据构造（推荐用于生产） ----------
+    DEFAULT_PROFILE = os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+        "docs", "results", "gpu_profile.json")
+
+    @classmethod
+    def from_gpu_profile(cls, path: str | None = None,
+                         target_decode_ms: float = 25.0,
+                         base_decode_ms: float | None = None,
+                         k: float | None = None,
+                         **kwargs) -> "ChunkedPrefillTuner":
+        """
+        用 `profile_real_gpu.py` 产出的实测数据构造 tuner。
+
+        为什么必须有这个入口：默认参数（base=12ms, k=0.004）是**示例值**，
+        实测（A800）是 base=21.2ms, k≈0.0997 —— k 差了近 25 倍。
+        直接使用默认值会得出"目标 25ms 下 chunk=2048"这种在真机上
+        （实测约 225ms/步）完全达不到的结论。
+
+        参数来源：
+            base_decode_ms = decode_pure.batch1.p50_ms
+            k              = (decode_interleaved.p50_ms - base) / chunk_prefill_tokens
+                             （即"每多一个 prefill token，decode 步长增加多少毫秒"）
+            prefill_base_ms = prefill_2048_ms
+        """
+        path = path or cls.DEFAULT_PROFILE
+        if not os.path.exists(path):
+            raise FileNotFoundError(
+                f"找不到实测数据 {path}；请先在真实 GPU 上运行 "
+                f"02_prefill_decode_cpu_gpu/experiments/profile_real_gpu.py")
+        with open(path, encoding="utf-8") as f:
+            p = json.load(f)
+
+        m = p["measurements"]
+        measured_base = m["decode_pure"]["batch1"]["p50_ms"]
+        inter = m["decode_interleaved"]
+        measured_k = ((inter["p50_ms"] - measured_base)
+                      / inter["chunk_prefill_tokens"])
+        prefill_2048 = m.get("prefill_2048_ms")
+
+        tuner = cls(
+            base_decode_ms=measured_base if base_decode_ms is None else base_decode_ms,
+            k=measured_k if k is None else k,
+            target_decode_ms=target_decode_ms,
+            prefill_base_ms=prefill_2048 if prefill_2048 else 180.0,
+            **kwargs,
+        )
+        # 记录出处，便于日志里一眼看出这份参数是哪台机器测的
+        tuner.calibration = {
+            "source": path,
+            "gpu": p.get("env", {}).get("gpu"),
+            "torch": p.get("env", {}).get("torch"),
+            "measured_base_decode_ms": measured_base,
+            "measured_k_ms_per_token": round(measured_k, 5),
+            "measured_prefill_2048_ms": prefill_2048,
+            "interleave_ratio": round(inter["p50_ms"] / measured_base, 3),
+        }
+        return tuner

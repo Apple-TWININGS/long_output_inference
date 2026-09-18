@@ -59,6 +59,38 @@ def test_tune_reports_infeasible_instead_of_silently_returning_32():
     print("[PASS] test_tune_reports_infeasible_instead_of_silently_returning_32")
 
 
+def test_from_gpu_profile_uses_measured_values():
+    """
+    用真实 GPU 实测数据构造 tuner：base/k 必须来自 JSON 而不是默认示例值，
+    并且给出的建议必须与示例参数**明显不同**（这正是它存在的意义）。
+    """
+    t = ChunkedPrefillTuner.from_gpu_profile(target_decode_ms=25.0)
+    calib = t.calibration
+    assert t.base_decode == calib["measured_base_decode_ms"] == 21.183
+    assert abs(t.k - 0.0997) < 0.002, t.k
+    assert abs(t.k / 0.004) > 20, "实测 k 应比示例值大一个量级"
+    assert "A800" in (calib["gpu"] or "")
+
+    measured = t.tune(max_chunk=2048, step=32)
+    assumed = ChunkedPrefillTuner(base_decode_ms=12.0, k=0.004,
+                                  target_decode_ms=25.0).tune(max_chunk=2048, step=32)
+    assert measured.chunk_size == 32 and assumed.chunk_size == 2048
+    assert measured.chunk_size < assumed.chunk_size, "实测标定应给出更保守的 chunk"
+    assert t.decode_step_ms(2048) > 200, "实测参数下 chunk=2048 的单步应有 200ms 量级"
+    print("[PASS] test_from_gpu_profile_uses_measured_values",
+          f"实测建议 chunk={measured.chunk_size} vs 示例建议 {assumed.chunk_size}")
+
+
+def test_from_gpu_profile_missing_file_raises():
+    try:
+        ChunkedPrefillTuner.from_gpu_profile(path="/nonexistent/gpu_profile.json")
+    except FileNotFoundError as exc:
+        assert "profile_real_gpu.py" in str(exc)
+        print("[PASS] test_from_gpu_profile_missing_file_raises")
+        return
+    raise AssertionError("缺少实测文件时应抛 FileNotFoundError")
+
+
 def test_ratio_analyzer_says_decode_dominates():
     a = PrefillDecodeRatioAnalyzer()
     a.record_prefill(180.0)
@@ -113,6 +145,8 @@ if __name__ == "__main__":
     test_decode_step_is_monotonic_in_chunk()
     test_tune_picks_largest_feasible_chunk()
     test_tune_reports_infeasible_instead_of_silently_returning_32()
+    test_from_gpu_profile_uses_measured_values()
+    test_from_gpu_profile_missing_file_raises()
     test_ratio_analyzer_says_decode_dominates()
     test_cpu_rhythm_tracer_summary()
     test_disaggregation_lowers_decode_p99()
