@@ -1,0 +1,7 @@
+{
+  "model": "Qwen2.5-7B-Instruct",
+  "ctx": 2048,
+  "batch": 1,
+  "decode_p50_ms": 19.27,
+  "decode_min_ms": 19.0
+}

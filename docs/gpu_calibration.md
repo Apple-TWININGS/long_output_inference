@@ -38,6 +38,13 @@ counts, is in `docs/results/gpu_profile.json` (for example
 | decode + prefill on a second CUDA stream | batch=1, ctx=2048 | 21.29 ms = **1.00×** |
 | eager instead of sdpa | batch=8, ctx=4096 | 71.22 ms = **3.09× sdpa** |
 
+**Cross-check on a real model, different machine.** The table above uses randomly
+initialized weights. To confirm that is a valid method, the same decode measurement was run
+with **real Qwen2.5-7B-Instruct weights on the second A800**: **19.27 ms/step** (P50, batch 1,
+ctx 2048; raw data `docs/results/decode_step_7b.json`). That is consistent with the 8B-shape
+figure of 21.18 ms — the 7B has ~5% fewer parameters and decodes ~9% faster — confirming that
+decode timing is set by model shape and can be calibrated without downloading real weights.
+
 ## Comparison with the simulation's assumed parameters
 
 | Parameter | Simulation value | Measured | Delta | Reading |
@@ -187,6 +194,37 @@ Threshold scan (healthy group N=4, degenerate group N=12):
 | 0.05 | 0% | 50% |
 | 0.10 | 0% | 42% |
 | 0.25 (current default) | 0% | 33% |
+
+## Second model: does the result transfer?
+
+The identical procedure was then re-run on **Qwen2.5-7B-Instruct** on a second machine, to
+test whether a threshold calibrated on one model transfers to another. Raw data:
+`docs/results/quality_threshold_7b.json`.
+
+| Group | 1.5B P50 | 1.5B max | 7B P50 | 7B max |
+|---|---:|---:|---:|---:|
+| `healthy_temp0.9` | **0.006** | 0.016 | **0.027** | 0.044 |
+| `low_entropy_temp0.2` | 0.012 | 0.059 | 0.038 | 0.156 |
+| `greedy` | 0.022 | 0.167 | 0.027 | 0.088 |
+| `loop_bait` | **0.600** | 0.947 | **0.903** | 0.969 |
+
+| Threshold | 1.5B false pos. | 1.5B detection | 7B false pos. | 7B detection |
+|---:|---:|---:|---:|---:|
+| 0.02 | 0% | 75% | **100%** | 92% |
+| 0.05 | 0% | 50% | 0% | 67% |
+| 0.10 | 0% | 42% | 0% | 42% |
+| 0.25 (default) | 0% | 33% | 0% | 33% |
+
+**A threshold tuned on one model does not transfer to another.** 0.02 is the best
+zero-false-positive point for the 1.5B, and applying it to the 7B flags *every* healthy
+sample — a 100% false-positive rate. The healthy baseline itself moves with the model
+(0.016 → 0.044), so this metric's absolute scale is a property of the model and prompt
+distribution rather than a constant. The band that holds across both models is
+**0.05–0.10**: zero false positives on both, catching 50–67% of the degenerate set. The
+default 0.25 behaves identically on both (33% detection, no false positives).
+
+The larger model also degenerates *harder* when repetition is rewarded (0.903 vs 0.600
+median), and the `stuck` rule again never fired (0/16 on both).
 
 ## Findings
 

@@ -350,21 +350,32 @@ python -m loi.prefill_decode.experiments.tune_chunk_size --calibrated
 
 ### 6. Quality-monitor calibration
 
-*Qwen2.5-1.5B-Instruct, 1200-token segments, 4 Chinese creative-writing prompts.*
+*1200-token segments, 4 Chinese creative-writing prompts. The same procedure was run on two
+models of different sizes to test whether the result transfers.*
 
-| Sampling | repeat_score P50 | max |
-|:---|---:|---:|
-| Healthy (temp 0.9) | **0.006** | 0.016 |
-| Low entropy (temp 0.2) | 0.012 | 0.059 |
-| Greedy | 0.022 | 0.167 |
-| Repetition-induced loop | **0.600** | 0.947 |
+| Sampling | 1.5B P50 | 1.5B max | 7B P50 | 7B max |
+|:---|---:|---:|---:|---:|
+| Healthy (temp 0.9) | **0.006** | 0.016 | **0.027** | 0.044 |
+| Low entropy (temp 0.2) | 0.012 | 0.059 | 0.038 | 0.156 |
+| Greedy | 0.022 | 0.167 | 0.027 | 0.088 |
+| Repetition-induced loop | **0.600** | 0.947 | **0.903** | 0.969 |
 
-The monitor's degeneration score is measured over *characters*, so absolute values on
-real Chinese model output are two orders of magnitude below anything a synthetic corpus
-suggests. The practical operating range from this data: keep `0.25` for high-precision
-"clear loop" detection, or lower to `0.05–0.10` to also catch milder degeneration.
-`loi/taskflow/experiments/calibrate_quality_threshold.py` re-runs the calibration on
-your own model and corpus and prints the recommended threshold.
+| Threshold | 1.5B false pos. | 1.5B detection | 7B false pos. | 7B detection |
+|---:|---:|---:|---:|---:|
+| 0.02 | 0% | 75% | **100%** | 92% |
+| 0.05 | 0% | 50% | 0% | 67% |
+| 0.10 | 0% | 42% | 0% | 42% |
+| 0.25 (default) | 0% | 33% | 0% | 33% |
+
+The monitor's score counts *character* 4-grams, so absolute values on real Chinese model
+output are two orders of magnitude below what a synthetic corpus suggests. The more useful
+result is the second column pair: **a threshold calibrated on one model does not transfer to
+another.** 0.02 is the best zero-false-positive point for the 1.5B and flags *every* healthy
+7B sample. The band that holds across both models is **0.05–0.10** — zero false positives on
+both, catching 50–67% of the degenerate set, versus 33% for the 0.25 default.
+
+`loi/taskflow/experiments/calibrate_quality_threshold.py` runs this calibration against your
+own model and corpus and prints both the recommended threshold and the transfer check.
 
 ### 7. End-to-end pipeline
 

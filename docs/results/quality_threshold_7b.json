@@ -1,0 +1,260 @@
+{
+  "env": {
+    "model": "Qwen2.5-7B-Instruct",
+    "gpu": "NVIDIA A800 80GB PCIe",
+    "torch": "2.8.0+cu128"
+  },
+  "tokens_per_segment": 1200,
+  "groups": {
+    "healthy_temp0.9": {
+      "repeat_scores": [
+        0.037,
+        0.024,
+        0.027,
+        0.044
+      ],
+      "p50": 0.027,
+      "p95": 0.044,
+      "max": 0.044,
+      "stuck_rate": 0.0,
+      "degraded_rate_at_0.25": 0.0,
+      "samples": [
+        {
+          "prompt": "写一段关于深海探索的科幻小说片段，要求情",
+          "chars": 764,
+          "repeat_score": 0.037,
+          "stuck": false,
+          "degraded_at_0.25": false
+        },
+        {
+          "prompt": "描述一座在风暴中被困的灯塔，以及守塔人一",
+          "chars": 801,
+          "repeat_score": 0.024,
+          "stuck": false,
+          "degraded_at_0.25": false
+        },
+        {
+          "prompt": "写一篇关于城市清晨的散文，从声音、光线和",
+          "chars": 881,
+          "repeat_score": 0.027,
+          "stuck": false,
+          "degraded_at_0.25": false
+        },
+        {
+          "prompt": "讲述一个机器人学习绘画的过程，注意情绪变",
+          "chars": 804,
+          "repeat_score": 0.044,
+          "stuck": false,
+          "degraded_at_0.25": false
+        }
+      ]
+    },
+    "low_entropy_temp0.2": {
+      "repeat_scores": [
+        0.038,
+        0.013,
+        0.156,
+        0.058
+      ],
+      "p50": 0.038,
+      "p95": 0.156,
+      "max": 0.156,
+      "stuck_rate": 0.0,
+      "degraded_rate_at_0.25": 0.0,
+      "samples": [
+        {
+          "prompt": "写一段关于深海探索的科幻小说片段，要求情",
+          "chars": 852,
+          "repeat_score": 0.038,
+          "stuck": false,
+          "degraded_at_0.25": false
+        },
+        {
+          "prompt": "描述一座在风暴中被困的灯塔，以及守塔人一",
+          "chars": 694,
+          "repeat_score": 0.013,
+          "stuck": false,
+          "degraded_at_0.25": false
+        },
+        {
+          "prompt": "写一篇关于城市清晨的散文，从声音、光线和",
+          "chars": 817,
+          "repeat_score": 0.156,
+          "stuck": false,
+          "degraded_at_0.25": false
+        },
+        {
+          "prompt": "讲述一个机器人学习绘画的过程，注意情绪变",
+          "chars": 676,
+          "repeat_score": 0.058,
+          "stuck": false,
+          "degraded_at_0.25": false
+        }
+      ]
+    },
+    "greedy": {
+      "repeat_scores": [
+        0.027,
+        0.024,
+        0.061,
+        0.088
+      ],
+      "p50": 0.027,
+      "p95": 0.088,
+      "max": 0.088,
+      "stuck_rate": 0.0,
+      "degraded_rate_at_0.25": 0.0,
+      "samples": [
+        {
+          "prompt": "写一段关于深海探索的科幻小说片段，要求情",
+          "chars": 845,
+          "repeat_score": 0.027,
+          "stuck": false,
+          "degraded_at_0.25": false
+        },
+        {
+          "prompt": "描述一座在风暴中被困的灯塔，以及守塔人一",
+          "chars": 768,
+          "repeat_score": 0.024,
+          "stuck": false,
+          "degraded_at_0.25": false
+        },
+        {
+          "prompt": "写一篇关于城市清晨的散文，从声音、光线和",
+          "chars": 647,
+          "repeat_score": 0.061,
+          "stuck": false,
+          "degraded_at_0.25": false
+        },
+        {
+          "prompt": "讲述一个机器人学习绘画的过程，注意情绪变",
+          "chars": 761,
+          "repeat_score": 0.088,
+          "stuck": false,
+          "degraded_at_0.25": false
+        }
+      ]
+    },
+    "loop_bait": {
+      "repeat_scores": [
+        0.969,
+        0.917,
+        0.903,
+        0.837
+      ],
+      "p50": 0.903,
+      "p95": 0.969,
+      "max": 0.969,
+      "stuck_rate": 0.0,
+      "degraded_rate_at_0.25": 1.0,
+      "samples": [
+        {
+          "prompt": "写一段关于深海探索的科幻小说片段，要求情",
+          "chars": 1788,
+          "repeat_score": 0.969,
+          "stuck": false,
+          "degraded_at_0.25": true
+        },
+        {
+          "prompt": "描述一座在风暴中被困的灯塔，以及守塔人一",
+          "chars": 1608,
+          "repeat_score": 0.917,
+          "stuck": false,
+          "degraded_at_0.25": true
+        },
+        {
+          "prompt": "写一篇关于城市清晨的散文，从声音、光线和",
+          "chars": 2100,
+          "repeat_score": 0.903,
+          "stuck": false,
+          "degraded_at_0.25": true
+        },
+        {
+          "prompt": "讲述一个机器人学习绘画的过程，注意情绪变",
+          "chars": 1355,
+          "repeat_score": 0.837,
+          "stuck": false,
+          "degraded_at_0.25": true
+        }
+      ]
+    },
+    "syn_repeat_sentence": {
+      "repeat_scores": [
+        0.989
+      ],
+      "p50": 0.989,
+      "p95": 0.989,
+      "max": 0.989,
+      "stuck_rate": 0.0,
+      "degraded_rate_at_0.25": 1.0,
+      "samples": [
+        {
+          "chars": 1260,
+          "repeat_score": 0.989
+        }
+      ],
+      "synthetic": true
+    },
+    "syn_varied": {
+      "repeat_scores": [
+        0.871
+      ],
+      "p50": 0.871,
+      "p95": 0.871,
+      "max": 0.871,
+      "stuck_rate": 0.0,
+      "degraded_rate_at_0.25": 1.0,
+      "samples": [
+        {
+          "chars": 1910,
+          "repeat_score": 0.871
+        }
+      ],
+      "synthetic": true
+    }
+  },
+  "threshold_scan": [
+    {
+      "threshold": 0.02,
+      "false_positive_rate": 1.0,
+      "detection_rate": 0.917
+    },
+    {
+      "threshold": 0.05,
+      "false_positive_rate": 0.0,
+      "detection_rate": 0.667
+    },
+    {
+      "threshold": 0.08,
+      "false_positive_rate": 0.0,
+      "detection_rate": 0.5
+    },
+    {
+      "threshold": 0.1,
+      "false_positive_rate": 0.0,
+      "detection_rate": 0.417
+    },
+    {
+      "threshold": 0.15,
+      "false_positive_rate": 0.0,
+      "detection_rate": 0.417
+    },
+    {
+      "threshold": 0.2,
+      "false_positive_rate": 0.0,
+      "detection_rate": 0.333
+    },
+    {
+      "threshold": 0.25,
+      "false_positive_rate": 0.0,
+      "detection_rate": 0.333
+    }
+  ],
+  "current_default_threshold": 0.25,
+  "suggested_threshold": 0.05,
+  "degenerate_groups": [
+    "greedy",
+    "loop_bait",
+    "low_entropy_temp0.2"
+  ]
+}
