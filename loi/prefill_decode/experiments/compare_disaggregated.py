@@ -36,19 +36,26 @@ INPUT_LEN = 2048
 OUTPUT_LEN = 8192
 DECODE_BUDGET_MS = 25.0          # decode 单步延迟预算（抖动超过它就算"节奏被打断"）
 
-# 两种部署的假设模型：(均值 ms, 标准差 ms, prefill 总耗时 ms)
+# Two deployment models: (mean ms, sd ms, prefill total ms)
 #
-# 实测校正（A800 80GB + Llama-3-8B 形状，见 docs/gpu_calibration.md）：
-#   - prefill(2048) 实测 186ms（这里的 180/200 误差 3%，可用）
-#   - 纯 decode 单步实测 21.2ms（这里的 16ms 偏低）
-#   - **交织惩罚实测 3.41×**（即交织单步 ≈ 72ms），而这里假设的是 28/16 = 1.75×。
-#     也就是本文件**低估**了分离部署的收益。注意 3.41× 是把 decode 与 chunked
-#     prefill 串行执行得到的上界，真实引擎会部分重叠；要拿准数需在目标引擎上实测。
+# Calibrated against measurement (A800 80 GB + Llama-3-8B shape; see
+# docs/gpu_calibration.md):
+#   - prefill(2048) measured at 186 ms (the 180/200 here is within 3%)
+#   - pure decode step measured at 21.18 ms (the 16 ms here is low)
+#   - interleaving penalty measured at **3.41x** serialized and **1.00x** with the
+#     prefill on an independent CUDA stream; this file assumes 28/16 = 1.75x, i.e. it
+#     sits between the two measured bounds.
+#   - the cross-node KV transfer that the disaggregated case pays for is measured at
+#     82.1 MiB/s: 12.5 s for a 1.0 GiB 8K request = **7.2%** of that request's decode
+#     time (docs/results/crossnode_link.json). Disaggregation has to beat that to pay
+#     for itself, which is why the prefill cost here is not free either.
 MODEL = {
     "interleaved": {"mean": 28.0, "sd": 8.0, "prefill_ms": 180.0,
-                    "desc": "prefill 与 decode 在同一 GPU 交织，decode 被大块计算抢占"},
+                    "desc": "prefill and decode interleave on one GPU; decode is "
+                            "preempted by bulk compute"},
     "disaggregated": {"mean": 16.0, "sd": 2.0, "prefill_ms": 200.0,
-                      "desc": "prefill 在专用节点，decode 节点节奏稳定（prefill 略慢：跨节点传 KV）"},
+                      "desc": "prefill on a dedicated node, decode cadence stable "
+                              "(prefill slightly slower: KV crosses the node boundary)"},
 }
 SEED = 0
 

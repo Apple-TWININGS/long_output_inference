@@ -1,9 +1,9 @@
 {
-  "generated_at": "2026-09-18T05:20:29+00:00",
+  "generated_at": "2026-09-18T07:03:18+00:00",
   "python": "3.14.4",
   "platform": "win32",
   "step_ms": 20.0,
-  "wall_time_s": 18.51,
+  "wall_time_s": 13.35,
   "failures": [],
   "experiments": {
     "loi.scheduler.benchmarks.benchmark_tail_latency": {
@@ -348,20 +348,20 @@
             "mean": 28.0,
             "sd": 8.0,
             "prefill_ms": 180.0,
-            "desc": "prefill 与 decode 在同一 GPU 交织，decode 被大块计算抢占"
+            "desc": "prefill and decode interleave on one GPU; decode is preempted by bulk compute"
           },
           "disaggregated": {
             "mean": 16.0,
             "sd": 2.0,
             "prefill_ms": 200.0,
-            "desc": "prefill 在专用节点，decode 节点节奏稳定（prefill 略慢：跨节点传 KV）"
+            "desc": "prefill on a dedicated node, decode cadence stable (prefill slightly slower: KV crosses the node boundary)"
           }
         }
       },
       "results": [
         {
           "mode": "interleaved",
-          "desc": "prefill 与 decode 在同一 GPU 交织，decode 被大块计算抢占",
+          "desc": "prefill and decode interleave on one GPU; decode is preempted by bulk compute",
           "assumed_model": {
             "mean_ms": 28.0,
             "sd_ms": 8.0,
@@ -384,7 +384,7 @@
         },
         {
           "mode": "disaggregated",
-          "desc": "prefill 在专用节点，decode 节点节奏稳定（prefill 略慢：跨节点传 KV）",
+          "desc": "prefill on a dedicated node, decode cadence stable (prefill slightly slower: KV crosses the node boundary)",
           "assumed_model": {
             "mean_ms": 16.0,
             "sd_ms": 2.0,
@@ -601,7 +601,7 @@
         "outline": "[{\"title\": \"第1章\", \"target\": 1500}, {\"title\": \"第2章\", \"target\": 1500}, {\"title\": \"第3章\", \"target\": 1500}, {\"title\": \"第4章\", \"target\": 1500}, {\"title\": \"第5章\", \"target\": 1500}]",
         "tokens": 7534,
         "progress": 0.92,
-        "elapsed_s": 0.025,
+        "elapsed_s": 0.011,
         "checkpoints": 5,
         "checkpoint_steps": [
           1505,

@@ -227,18 +227,75 @@ Chinese, so repeat rates are naturally low; in English, fragments such as `"the 
 `"tion"` recur constantly, and the same text scores noticeably higher. **Re-calibrate per
 language** rather than reusing Chinese thresholds.
 
+---
+
+# Part 3: the cross-node link that disaggregation has to move KV over
+
+`compare_disaggregated.py` models the disaggregated case with an assumed prefill cost of
+200 ms and the note *"slightly slower: KV crosses nodes"*. That was never quantified, and
+it matters more than the other assumptions here, because a disaggregated deployment pays it
+**per request, on every request** — it does not amortize the way decode does.
+
+A single 8192-token request on an 8B GQA model carries **1.0 GiB** of KV. Moving that
+between two hosts is a property of the link, so we measured the link directly.
+
+Method: the two hosts are separate A800 instances; container IPs are not routable across
+hosts, so the path goes through the provider's public SSH gateway. The script drives a
+stream both directions between the instances and reports connection round-trip time,
+throughput, and a cipher control.
+
+| Quantity | Measured |
+|---|---:|
+| Connect round-trip (SSH handshake included, median of 5) | **178 ms** |
+| Throughput prefill-node → decode-node | 73.4 MiB/s |
+| Throughput decode-node → prefill-node | 72.5 MiB/s |
+| Best case with `aes128-gcm` | **82.1 MiB/s** |
+| Spread across ciphers | 19.9% |
+
+The cipher control settles what is being measured: switching between `aes128-gcm` (82.1
+MiB/s) and `chacha20-poly1305` (65.8 MiB/s) moves throughput by ~20%, so SSH crypto
+accounts for a minority of the cost and the **gateway link is the dominant constraint**
+(roughly 0.6 Gbps effective). A production deployment on RDMA or a direct data path would
+be substantially faster, so treat these figures as an upper bound on transfer time for
+this topology.
+
+Converting to the decision that actually matters:
+
+| KV payload | Transfer at 82.1 MiB/s |
+|---|---:|
+| 2048-token request, 8B GQA (256 MiB) | 3.1 s |
+| **8192-token request, 8B GQA (1.0 GiB)** | **12.5 s** |
+| 2048-token request, 1.5B GQA (56 MiB) | 0.7 s |
+| 8192-token request, 1.5B GQA (224 MiB) | 2.7 s |
+
+An 8192-step decode of that same request takes ~173.5 s, so the transfer is **7.2% of the
+decode time** — equivalent to running ~590 extra decode steps.
+
+**This yields a decision rule that can be stated independently of any engine:** disaggregation
+must save more than **7.2%** of decode time on the decode node before the KV transfer pays
+for itself. Combined with Part 1's bracket, that is a useful place to stand:
+
+- If the engine already overlaps prefill with decode well (approaching the measured
+  **1.00×**), there is little decode time to recover, and a 7.2% transfer surcharge can make
+  disaggregation a net loss.
+- If the engine serializes them (the measured **3.41×**), disaggregation has far more than
+  7.2% to recover and pays for itself comfortably.
+
+Reproduce with `loi/prefill_decode/experiments/measure_crossnode_link.py`; raw output is in
+`docs/results/crossnode_link.json`.
+
 ## Scope and limitations
 
 - **Production serving engine**: Part 1's interleaving penalty is measured on transformers'
-  `sdpa` path (serialized, and overlapped across two CUDA streams). A first attempt to
-  repeat the measurement inside vLLM is recorded here for reproducibility: on this
-  instance the engine core failed during `compile_or_warm_up_model` with vLLM 0.29.0 /
-  torch 2.13.0+cu130 on an SM80 (A800) device, so no in-engine figure is reported.
+  `sdpa` path (serialized, and overlapped across two CUDA streams). vLLM 0.29.0 /
+  torch 2.13.0+cu130 failed during `compile_or_warm_up_model` on this SM80 (A800) device;
   `loi/prefill_decode/experiments/measure_interleave_vllm.py` runs against any
-  OpenAI-compatible server and will produce the number once a working engine is available —
-  it measures per-token arrival intervals from the streaming API, so it is independent of
-  vLLM's internal API surface.
-- **Single GPU model point**: one A800; no multi-GPU or cross-generation data.
+  OpenAI-compatible server and will produce an in-engine figure on a working stack — it reads
+  per-token arrival intervals from the streaming API, so it does not depend on vLLM internals.
+- **Single GPU model point**: one A800 per node; no cross-generation data.
+- **Cross-node link**: measured through a public SSH gateway rather than RDMA/direct, and over
+  one provider's network on one day. It bounds the transfer cost from above; it is not a
+  property of KV transfer in general.
 - **Calibration sample size**: 4 healthy samples. A production threshold needs dozens of
   samples plus your own traffic. Coverage is also limited to 1200-token segments; longer
   generations (8K) can degenerate differently.

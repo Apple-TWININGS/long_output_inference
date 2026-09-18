@@ -1,0 +1,48 @@
+{
+  "peer": "connect.nma1.seetacloud.com:15944",
+  "payload_mib": 512,
+  "rtt_ms_median": 179.0,
+  "rtt_ms_all": [
+    176.6,
+    179.6,
+    180.2,
+    174.0,
+    179.0
+  ],
+  "push_mib_s": 73.4,
+  "pull_mib_s": 72.5,
+  "cipher_mib_s": {
+    "aes128-gcm@openssh.com": 82.1,
+    "chacha20-poly1305@openssh.com": 65.8
+  },
+  "cipher_spread": 0.199,
+  "best_mib_s": 82.1,
+  "kv_transfer": [
+    {
+      "model": "llama3-8b (GQA, 128 KiB/token)",
+      "seq": 2048,
+      "kv_mib": 256.0,
+      "transfer_s": 3.12
+    },
+    {
+      "model": "llama3-8b (GQA, 128 KiB/token)",
+      "seq": 8192,
+      "kv_mib": 1024.0,
+      "transfer_s": 12.47
+    },
+    {
+      "model": "qwen2.5-1.5b (GQA, 24 KiB/token)",
+      "seq": 2048,
+      "kv_mib": 56.0,
+      "transfer_s": 0.68
+    },
+    {
+      "model": "qwen2.5-1.5b (GQA, 24 KiB/token)",
+      "seq": 8192,
+      "kv_mib": 224.0,
+      "transfer_s": 2.73
+    }
+  ],
+  "overhead_fraction_of_decode": 0.0719,
+  "path_note": "measured through the provider's public SSH gateway; production disaggregation would use RDMA/direct, which is faster"
+}

@@ -1,4 +1,4 @@
-﻿# Long Output Inference
+# Long Output Inference
 
 [![CI](https://github.com/Apple-TWININGS/long_output_inference/actions/workflows/ci.yml/badge.svg)](https://github.com/Apple-TWININGS/long_output_inference/actions/workflows/ci.yml)
 
@@ -253,6 +253,25 @@ as four selectable policies rather than one.
 Decode is **99.9%** of end-to-end latency (prefill is 0.1%), which is why every
 optimization in this repo targets decode. Disaggregation cuts decode total time by
 **42.9%** and P99 by **55.7%**.
+
+**What the transfer actually costs.** The table above is a simulation with assumed step
+distributions. Disaggregation also has a real, per-request price: the KV has to cross the
+node boundary. Measured between two separate A800 instances (`measure_crossnode_link.py`):
+
+| KV payload | Transfer |
+|:---|---:|
+| **8192-token request, 8B GQA (1.0 GiB)** | **12.5 s** |
+| 2048-token request, 8B GQA (256 MiB) | 3.1 s |
+| 8192-token request, 1.5B GQA (224 MiB) | 2.7 s |
+
+At 82.1 MiB/s (best case; a cipher control showed the public-gateway link — not SSH
+encryption — is the constraint), the 1.0 GiB transfer is **7.2% of that request's 173.5 s
+decode time**. That gives a decision rule independent of any engine: **disaggregation must
+save more than ~7% of decode time before the transfer pays for itself.** Paired with the
+measured 1.00× (overlapped) vs 3.41× (serialized) bracket below, that is enough to judge a
+deployment before building it — if the engine already overlaps well there is little to
+recover, and 7% is a real surcharge; if it serializes, disaggregation recovers far more
+than 7% and pays for itself comfortably.
 
 ### 4. KV capacity and the three-tier cache
 
