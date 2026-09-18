@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "loi"
+version = "0.2.0"
+description = "长输出（2048 in / 8192 out）推理优化工具集：长输出感知调度、P/D 解耦、KV 生命周期、长任务流与质量监控"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+dependencies = []          # 核心功能只用标准库
+
+[project.optional-dependencies]
+dev = ["pytest>=7"]
+# 只有真实 GPU 标定脚本需要（loi/prefill_decode/experiments/profile_real_gpu.py 等）
+gpu = ["torch>=2.0", "transformers>=4.40"]
+
+[tool.setuptools.packages.find]
+include = ["loi*"]
+exclude = ["loi.*.tests*", "loi.*.experiments*", "loi.*.benchmarks*"]

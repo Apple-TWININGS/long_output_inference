@@ -5,7 +5,7 @@
 ## 第 0 步：先确认你的观测口径
 
 p99 之类的分位必须用**最近秩**口径（`P_q = sorted(x)[⌈q/100·N⌉ − 1]`，见
-`01_batch_scheduler/simulator.py::percentile`）。用 `int(N*0.99)` 做下标在样本量小时
+`loi/scheduler/simulator.py::percentile`）。用 `int(N*0.99)` 做下标在样本量小时
 会取到最大值，把 P99 当成"最慢一次"来看，会误导优化方向。
 
 本地复现全部现象与数字：
@@ -38,12 +38,12 @@ python scripts/run_all_experiments.py && python scripts/render_results_md.py
 
 | 症状 | 首要动作 | 所在层 | 实测参考 |
 |---|---|---|---|
-| 短请求被长请求拖慢（P99 高） | 启用 v2/v4 长输出感知调度 | `01_batch_scheduler/` | 短P99 209.9s → 102.4s（−51.2%） |
-| 长请求长期得不到服务（疑似饿死） | 启用 v3 老化 + 强制准入 | `01_batch_scheduler/` | v2 长请求 0/2 完成 → v3 2/2 |
-| decode 节奏抖动 | 调优 chunked prefill + 考虑分离部署 | `02_prefill_decode_cpu_gpu/` | 超预算步 64.9% → 0% |
-| 长序列吞吐骤降 | 检查 kernel 是否退回 naive，强制 flash_attn_varlen | `03_kernel_degradation/` | 阈值 4096；退化 ×2 以内会漏报 |
-| 长生成后半段重复/跑偏 | 启用质量监控 + 提前截断 | `04_task_flow_management/` | repeat_ratio ≥ 0.25 判退化 |
-| KV 显存吃紧 / 频繁逐出 | 设 KV 预算水位线 + 三级缓存 offload | `05_kv_lifecycle/` | 32 并发 8K = 32 GiB KV |
+| 短请求被长请求拖慢（P99 高） | 启用 v2/v4 长输出感知调度 | `loi/scheduler/` | 短P99 209.9s → 102.4s（−51.2%） |
+| 长请求长期得不到服务（疑似饿死） | 启用 v3 老化 + 强制准入 | `loi/scheduler/` | v2 长请求 0/2 完成 → v3 2/2 |
+| decode 节奏抖动 | 调优 chunked prefill + 考虑分离部署 | `loi/prefill_decode/` | 超预算步 64.9% → 0% |
+| 长序列吞吐骤降 | 检查 kernel 是否退回 naive，强制 flash_attn_varlen | `loi/kernel/` | 阈值 4096；退化 ×2 以内会漏报 |
+| 长生成后半段重复/跑偏 | 启用质量监控 + 提前截断 | `loi/taskflow/` | repeat_ratio ≥ 0.25 判退化 |
+| KV 显存吃紧 / 频繁逐出 | 设 KV 预算水位线 + 三级缓存 offload | `loi/kv/` | 32 并发 8K = 32 GiB KV |
 
 ## 推荐叠加顺序
 

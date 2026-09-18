@@ -22,8 +22,8 @@ _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 
-_ct = importlib.import_module("02_prefill_decode_cpu_gpu.chunked_prefill_tuner")
-_ru = importlib.import_module("report_utils")
+_ct = importlib.import_module("loi.prefill_decode.chunked_prefill_tuner")
+_ru = importlib.import_module("loi.reporting")
 ChunkedPrefillTuner = _ct.ChunkedPrefillTuner
 
 PROFILE = os.path.join(_ROOT, "docs", "results", "gpu_profile.json")
@@ -36,7 +36,7 @@ ASSUMED = {"step_ms": 20.0, "base_decode_ms": 12.0, "k": 0.004,
 def main() -> int:
     if not os.path.exists(PROFILE):
         print(f"找不到 {PROFILE}，请先在真实 GPU 上跑 "
-              f"02_prefill_decode_cpu_gpu/experiments/profile_real_gpu.py")
+              f"loi/prefill_decode/experiments/profile_real_gpu.py")
         return 2
 
     with open(PROFILE, encoding="utf-8") as f:

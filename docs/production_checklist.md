@@ -7,14 +7,14 @@
 - [ ] 确认调度器选型与业务 SLA 匹配 —— **这是最容易踩的坑**：
       v2 让短请求 P99 −51.2%，但长请求 P99 +53.1% 且可能被饿死；
       长请求有 SLA 就必须用 v3。用 `scripts/simulate_long_tail.sh` 或
-      `python -m 01_batch_scheduler.tests.test_starvation` 验证你的负载下谁被牺牲
+      `python -m loi.scheduler.tests.test_starvation` 验证你的负载下谁被牺牲
 - [ ] 用真实负载验证 P99 达标，并同时记录**长请求**与**短请求**两个 P99
 - [ ] 确认分位口径是最近秩（`⌈q/100·N⌉−1`），不是 `int(N*0.99)`
 - [ ] 确认 chunked prefill chunk size 已按目标 decode 延迟调优（02 层）
       且 `tune()` 返回的 `feasible` 为 True
 - [ ] 确认长上下文 kernel 选择正确（`kernel_inspector` + `test_kernel_path.py`），
       并知道 2 倍以内的退化检测不到
-- [ ] 按 `kv_math` 复算 KV 需求与并发上限（`python -m 05_kv_lifecycle.experiments.kv_capacity_scan`）
+- [ ] 按 `kv_math` 复算 KV 需求与并发上限（`python -m loi.kv.experiments.kv_capacity_scan`）
 - [ ] 确认 KV 预算水位线设置合理（05 层 `BudgetEnforcer`：swap ≥0.85 / abort ≥1.0）
 - [ ] 确认质量监控阈值适配业务（`QualityMonitor` repeat_threshold / stuck_run）；
       参考基线：正常文本 repeat_score ≈ 0.212

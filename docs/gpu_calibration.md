@@ -6,7 +6,7 @@
 - 硬件：**NVIDIA A800 80GB PCIe**，torch 2.8.0+cu128，CUDA 12.8，Python 3.12.3
 - 模型：Llama-3-8B 形状（32 层 / 32 heads / 8 KV heads / head_dim 128，fp16，8.03B 参数）
 - 实测原始数据：`docs/results/gpu_profile.json`
-- 采集脚本：`02_prefill_decode_cpu_gpu/experiments/profile_real_gpu.py`
+- 采集脚本：`loi/prefill_decode/experiments/profile_real_gpu.py`
 
 ## 方法：为什么随机权重就够
 
@@ -44,9 +44,9 @@ decode 单步是**访存瓶颈**——每一步都要把全部权重（16 GiB）
 复现（需要 GPU + torch + transformers，不能用 CI）：
 
 ```bash
-cd 02_prefill_decode_cpu_gpu/experiments
-python profile_real_gpu.py --out ../../docs/results/gpu_profile.json
-cd ../../ && python scripts/recalibrate_from_gpu_profile.py
+cd loi/prefill_decode/experiments
+python profile_real_gpu.py --out ../../../docs/results/gpu_profile.json
+cd ../../.. && python scripts/recalibrate_from_gpu_profile.py
 ```
 
 ## 结论

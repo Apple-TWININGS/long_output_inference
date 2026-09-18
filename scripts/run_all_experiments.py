@@ -34,17 +34,17 @@ RESULT_PATH = os.path.join(_ROOT, "docs", "results", "experiment_results.json")
 
 EXPERIMENTS = [
     ("01 调度尾延迟 / 防饿死",
-     "01_batch_scheduler.benchmarks.benchmark_tail_latency"),
+     "loi.scheduler.benchmarks.benchmark_tail_latency"),
     ("02 chunked prefill chunk size 调优",
-     "02_prefill_decode_cpu_gpu.experiments.tune_chunk_size"),
+     "loi.prefill_decode.experiments.tune_chunk_size"),
     ("02 prefill/decode 分离 vs 交织",
-     "02_prefill_decode_cpu_gpu.experiments.compare_disaggregated"),
+     "loi.prefill_decode.experiments.compare_disaggregated"),
     ("03 kernel 选择与退化检测",
-     "03_kernel_degradation.experiments.kernel_degradation_scan"),
+     "loi.kernel.experiments.kernel_degradation_scan"),
     ("05 KV 容量与三级缓存",
-     "05_kv_lifecycle.experiments.kv_capacity_scan"),
+     "loi.kv.experiments.kv_capacity_scan"),
     ("06 端到端小说生成 pipeline",
-     "06_integration_examples.end_to_end_novel_generation"),
+     "loi.integration.end_to_end_novel_generation"),
 ]
 
 

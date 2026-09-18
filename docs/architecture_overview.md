@@ -32,16 +32,16 @@
 
 | 层 | 做了什么 | 实测数字 | 复现命令 |
 |---|---|---|---|
-| 01 调度 | 长输出感知排序（v2） | 短请求 P99 **209.9s → 102.4s（−51.2%）**，长请求 P99 +53.1% | `python -m 01_batch_scheduler.benchmarks.benchmark_tail_latency` |
-| 01 调度 | 老化 + 强制准入（v3） | v2 在持续压力下长请求 **0/2 饿死**；v3 恢复为 2/2 完成（P99 194.6s） | `python -m 01_batch_scheduler.tests.test_starvation` |
+| 01 调度 | 长输出感知排序（v2） | 短请求 P99 **209.9s → 102.4s（−51.2%）**，长请求 P99 +53.1% | `python -m loi.scheduler.benchmarks.benchmark_tail_latency` |
+| 01 调度 | 老化 + 强制准入（v3） | v2 在持续压力下长请求 **0/2 饿死**；v3 恢复为 2/2 完成（P99 194.6s） | `python -m loi.scheduler.tests.test_starvation` |
 | 01 调度 | 动态重组（v4） | 短请求 P99 再降（161.4s vs v3 189.4s），长请求 P99 265.3s | 同上 benchmark |
-| 02 P/D | chunked prefill 调优 | 目标 25ms 下最优 `chunk_size=2048`（20.19ms，prefill 开销 ×1.012） | `python -m 02_prefill_decode_cpu_gpu.experiments.tune_chunk_size` |
-| 02 P/D | 分离部署 | decode 总耗时 **−42.9%**、P99 **−55.7%**、超预算步 64.9% → 0% | `python -m 02_prefill_decode_cpu_gpu.experiments.compare_disaggregated` |
-| 03 kernel | varlen 阈值统一 | `seq_len > 4096` → `flash_attn_varlen`（两组件共用同一常量） | `python -m 03_kernel_degradation.experiments.kernel_degradation_scan` |
+| 02 P/D | chunked prefill 调优 | 目标 25ms 下最优 `chunk_size=2048`（20.19ms，prefill 开销 ×1.012） | `python -m loi.prefill_decode.experiments.tune_chunk_size` |
+| 02 P/D | 分离部署 | decode 总耗时 **−42.9%**、P99 **−55.7%**、超预算步 64.9% → 0% | `python -m loi.prefill_decode.experiments.compare_disaggregated` |
+| 03 kernel | varlen 阈值统一 | `seq_len > 4096` → `flash_attn_varlen`（两组件共用同一常量） | `python -m loi.kernel.experiments.kernel_degradation_scan` |
 | 03 kernel | 退化检测灵敏度 | 检测窗口 = (2× 基线, ∞)；×2 以内退化一律漏报 | 同上 |
-| 05 KV | 占用公式 + 容量规划 | llama3-8b 8K 请求 = **1.0 GiB**、单卡并发上限 72；32 并发 = **32 GiB** | `python -m 05_kv_lifecycle.experiments.kv_capacity_scan` |
+| 05 KV | 占用公式 + 容量规划 | llama3-8b 8K 请求 = **1.0 GiB**、单卡并发上限 72；32 并发 = **32 GiB** | `python -m loi.kv.experiments.kv_capacity_scan` |
 | 05 KV | 三级缓存 | GPU 命中 97.8%，74 个 block 换出到 CPU，0 miss | 同上 |
-| 06 集成 | 端到端 pipeline | 7534 tokens / 5 个 checkpoint / KV 预算 allow×4+swap×1 | `python -m 06_integration_examples.end_to_end_novel_generation` |
+| 06 集成 | 端到端 pipeline | 7534 tokens / 5 个 checkpoint / KV 预算 allow×4+swap×1 | `python -m loi.integration.end_to_end_novel_generation` |
 
 ## 数据流（一次 8K 小说生成）
 
@@ -58,7 +58,7 @@
 6. **质量层（04）**：每步生成后 `QualityMonitor` 检测重复/停滞，退化则提前截断，
    节省算力并释放 KV 资源。
 
-端到端实测（`06_integration_examples/end_to_end_novel_generation.py`）：
+端到端实测（`loi/integration/end_to_end_novel_generation.py`）：
 
 ```text
 生成 tokens≈7534（进度 92%）   checkpoints=5 @ [1505, 3017, 4517, 6034, 7534]

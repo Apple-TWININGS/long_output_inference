@@ -26,8 +26,36 @@ jobs:
       - name: 安装依赖
         run: python -m pip install --upgrade pip pytest
 
-      - name: 回归测试（39 个用例）
+      - name: 回归测试
         run: python -m pytest -q
+
+      - name: 按路径直接运行脚本（校验 sys.path 深度假设）
+        # pytest 会把仓库根放进 sys.path（根部 conftest.py），这会**掩盖**
+        # 脚本里 `dirname(__file__)` 层数算错的问题——重构时就踩过一次：
+        # run_with_*.py 上溯层数少了 1，测试全绿但直接运行必崩。
+        # 这里用"按路径执行"的方式把它们逐个跑一遍。
+        run: |
+          set -e
+          for f in loi/integration/run_with_vllm.py \
+                   loi/integration/run_with_sglang.py \
+                   loi/integration/run_with_trt_llm.py \
+                   loi/integration/end_to_end_novel_generation.py \
+                   loi/kv/experiments/kv_capacity_scan.py \
+                   loi/kernel/experiments/kernel_degradation_scan.py \
+                   loi/scheduler/benchmarks/benchmark_tail_latency.py; do
+            echo "--- $f"
+            python "$f" > /dev/null
+          done
+
+      - name: 包可安装且可在任意目录导入（pyproject 正确性）
+        run: |
+          set -e
+          python -m pip install -e .
+          cd /tmp
+          python -c "import loi; from loi.kv.kv_math import kv_gb; \
+            from loi.scheduler import DynamicBatchScheduler; \
+            print('loi', loi.__version__); \
+            print('kv_gb(8192) =', kv_gb(8192, num_layers=32, num_kv_heads=8, head_dim=128))"
 
       - name: 跑全部实验
         run: python scripts/run_all_experiments.py
@@ -82,4 +110,3 @@ jobs:
           ln -sf "$(command -v python3)" /tmp/onlypy3/python3
           ls -l /tmp/onlypy3
           PATH=/tmp/onlypy3:/usr/bin:/bin bash scripts/simulate_long_tail.sh
-

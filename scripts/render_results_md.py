@@ -21,7 +21,7 @@ _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 
-_ru = importlib.import_module("report_utils")
+_ru = importlib.import_module("loi.reporting")
 md_table = _ru.to_markdown_table
 
 RESULT_JSON = os.path.join(_ROOT, "docs", "results", "experiment_results.json")

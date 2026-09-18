@@ -1,12 +1,12 @@
 {
-  "generated_at": "2026-09-18T03:34:17+00:00",
+  "generated_at": "2026-09-18T04:36:54+00:00",
   "python": "3.14.4",
   "platform": "win32",
   "step_ms": 20.0,
-  "wall_time_s": 14.46,
+  "wall_time_s": 8.63,
   "failures": [],
   "experiments": {
-    "01_batch_scheduler.benchmarks.benchmark_tail_latency": {
+    "loi.scheduler.benchmarks.benchmark_tail_latency": {
       "experiment": "tail_latency",
       "scenarios": [
         {
@@ -269,8 +269,10 @@
         }
       ]
     },
-    "02_prefill_decode_cpu_gpu.experiments.tune_chunk_size": {
+    "loi.prefill_decode.experiments.tune_chunk_size": {
       "experiment": "chunk_size_tuning",
+      "calibrated": false,
+      "calibration": null,
       "params": {
         "base_decode_ms": 12.0,
         "k": 0.004,
@@ -334,7 +336,7 @@
         "feasible": true
       }
     },
-    "02_prefill_decode_cpu_gpu.experiments.compare_disaggregated": {
+    "loi.prefill_decode.experiments.compare_disaggregated": {
       "experiment": "prefill_decode_disaggregation",
       "params": {
         "input_len": 2048,
@@ -411,7 +413,7 @@
         "over_budget_ratio_after": 0.0
       }
     },
-    "03_kernel_degradation.experiments.kernel_degradation_scan": {
+    "loi.kernel.experiments.kernel_degradation_scan": {
       "experiment": "kernel_degradation_scan",
       "params": {
         "varlen_threshold": 4096,
@@ -514,7 +516,7 @@
         }
       ]
     },
-    "05_kv_lifecycle.experiments.kv_capacity_scan": {
+    "loi.kv.experiments.kv_capacity_scan": {
       "experiment": "kv_capacity_scan",
       "params": {
         "seq_len": 8192,
@@ -580,7 +582,7 @@
         "migrated_blocks": 74
       }
     },
-    "06_integration_examples.end_to_end_novel_generation": {
+    "loi.integration.end_to_end_novel_generation": {
       "experiment": "end_to_end_novel_generation",
       "params": {
         "model": "mock-8b",
@@ -599,7 +601,7 @@
         "outline": "[{\"title\": \"第1章\", \"target\": 1500}, {\"title\": \"第2章\", \"target\": 1500}, {\"title\": \"第3章\", \"target\": 1500}, {\"title\": \"第4章\", \"target\": 1500}, {\"title\": \"第5章\", \"target\": 1500}]",
         "tokens": 7534,
         "progress": 0.92,
-        "elapsed_s": 0.01,
+        "elapsed_s": 0.009,
         "checkpoints": 5,
         "checkpoint_steps": [
           1505,

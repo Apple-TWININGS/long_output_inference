@@ -30,47 +30,68 @@ python scripts/run_all_experiments.py
 # 2) 把 JSON 渲染成对齐的 Markdown 表格（docs/results/summary.md）
 python scripts/render_results_md.py
 
-# 3) 跑全部回归测试（39 个用例，覆盖各层的已知缺陷）
+# 3) 跑全部回归测试（41 个用例，覆盖各层的已知缺陷）
 python -m pytest
 
 # 4) 校验"文档里的数字"与"代码跑出来的数字"一致（CI 也跑这一步）
 python scripts/check_results_drift.py
 ```
 
+作为库使用（可选，装上之后可以在任意目录 `import loi`）：
+
+```bash
+pip install -e .          # 核心功能只用标准库，无第三方依赖
+python -c "from loi.kv.kv_math import kv_gb; \
+           print(kv_gb(8192, num_layers=32, num_kv_heads=8, head_dim=128))"   # 1.0
+```
+
 也可以单独跑某一层：
 
 ```bash
-python -m 01_batch_scheduler.benchmarks.benchmark_tail_latency   # 调度 v1~v4 对比
-python -m 01_batch_scheduler.tests.test_long_tail                # 长尾阻塞
-python -m 01_batch_scheduler.tests.test_starvation               # 防饿死 + KV 硬上限
-python -m 02_prefill_decode_cpu_gpu.experiments.tune_chunk_size  # chunk size 调优
-python -m 02_prefill_decode_cpu_gpu.experiments.compare_disaggregated
-python -m 03_kernel_degradation.experiments.kernel_degradation_scan
-python -m 05_kv_lifecycle.experiments.kv_capacity_scan
-python -m 06_integration_examples.end_to_end_novel_generation    # 端到端 pipeline
+python -m loi.scheduler.benchmarks.benchmark_tail_latency   # 调度 v1~v4 对比
+python -m loi.scheduler.tests.test_long_tail                # 长尾阻塞
+python -m loi.scheduler.tests.test_starvation               # 防饿死 + KV 硬上限
+python -m loi.prefill_decode.experiments.tune_chunk_size    # chunk size 调优
+python -m loi.prefill_decode.experiments.tune_chunk_size --calibrated  # 用实测参数
+python -m loi.prefill_decode.experiments.compare_disaggregated
+python -m loi.kernel.experiments.kernel_degradation_scan
+python -m loi.kv.experiments.kv_capacity_scan
+python -m loi.integration.end_to_end_novel_generation       # 端到端 pipeline
 ```
 
-Linux / macOS 上也可以用原来的 bash 脚本（内部调用同一批实验）：
+需要 GPU 的标定脚本（不进 CI，因为 CI 没有 GPU）：
 
 ```bash
-bash scripts/benchmark_all_strategies.sh   # 全部实验
+python -m loi.prefill_decode.experiments.profile_real_gpu       # 标定 decode/步、prefill
+python -m loi.prefill_decode.experiments.measure_interleave_vllm # 真实引擎里的交织惩罚
+python -m loi.taskflow.experiments.calibrate_quality_threshold   # 质量阈值标定
+```
+
+Linux / macOS 上也可以用 bash 脚本（内部调用同一批实验）：
+
+```bash
+bash scripts/benchmark_all_strategies.sh   # 全部实验 + 漂移校验 + 回归测试
 bash scripts/simulate_long_tail.sh         # 长尾 + 防饿死
 ```
 
-建议阅读顺序：`00_problem_statement/` → `01_batch_scheduler/scheduler_v2.py`
-→ `04_task_flow_management/outline_generator.py` → `06_integration_examples/`。
+建议阅读顺序：`docs/problem_statement/` → `loi/scheduler/scheduler_v2.py`
+→ `loi/taskflow/outline_generator.py` → `loi/integration/`。
 
 ## 目录结构
 
-| 层 | 目录 | 作用 |
+层号（01~06）是阅读顺序，也是代码里的模块划分；目录名是正常的 Python 包路径，
+可以直接 `import`（重构前各层目录以数字开头，不是合法标识符，只能用 importlib 绕）。
+
+| 层 | 模块 | 作用 |
 |---|---|---|
-| 问题定义 | `00_problem_statement/` | 为什么长输出是不同问题、负载画像、现有框架缺口 |
-| 调度 | `01_batch_scheduler/` | FCFS→长输出感知→防饿死→动态batch重组（v1~v4） |
-| Prefill/Decode | `02_prefill_decode_cpu_gpu/` | chunked prefill 调优、prefill/decode 分离对比 |
-| Kernel | `03_kernel_degradation/` | attention kernel 退化检测与长上下文自动选择 |
-| 任务流 | `04_task_flow_management/` | 大纲-续写、断点续写、剩余长度预测、质量监控 |
-| KV 生命周期 | `05_kv_lifecycle/` | 三级缓存、分页回收、预算水位线、swap 策略、KV 占用公式 |
-| 集成示例 | `06_integration_examples/` | 对接 vLLM / SGLang / TRT-LLM 的完整 pipeline |
+| 问题定义 | `docs/problem_statement/` | 为什么长输出是不同问题、负载画像、现有框架缺口 |
+| 01 调度 | `loi/scheduler/` | FCFS→长输出感知→防饿死→动态batch重组（v1~v4）+ 虚拟时钟/模拟驱动 |
+| 02 Prefill/Decode | `loi/prefill_decode/` | chunked prefill 调优、prefill/decode 分离对比、真实 GPU 标定 |
+| 03 Kernel | `loi/kernel/` | attention kernel 退化检测与长上下文自动选择 |
+| 04 任务流 | `loi/taskflow/` | 大纲-续写、断点续写、剩余长度预测、质量监控与阈值标定 |
+| 05 KV 生命周期 | `loi/kv/` | 三级缓存、分页回收、预算水位线、swap 策略、KV 占用公式 |
+| 06 集成示例 | `loi/integration/` | 对接 vLLM / SGLang / TRT-LLM 的完整 pipeline |
+| 工具 | `loi/reporting.py` | 实验输出排版（按东亚字符宽度对齐的表格） |
 | 实验与结果 | `scripts/`、`docs/results/` | 跨平台实验运行器、结果 JSON、自动渲染的汇总表 |
 | 真实标定 | `docs/gpu_calibration.md` | 在真实 GPU 上标定假设常数（需要 GPU，不进 CI） |
 
@@ -165,7 +186,7 @@ decode 总耗时 **−42.9%**，P99 **−55.7%**；且 decode 占总时延 99.9%
 | llama2-70b (MHA, 64 kv heads) | 2560 KiB | 20.0 GiB | 3 |
 
 32 个并发 8K 长请求 = **32 GiB** KV；三级缓存模拟中 GPU 承担 97.8% 的访问命中，
-74 个 block 被换出到 CPU，0 次 miss（`05_kv_lifecycle/experiments/kv_capacity_scan.py`）。
+74 个 block 被换出到 CPU，0 次 miss（`loi/kv/experiments/kv_capacity_scan.py`）。
 
 **5. chunked prefill 调优（目标 decode 单步 ≤ 25ms）**
 
@@ -214,9 +235,9 @@ KV 预算动作: allow×4, swap×1       kernel: flash_attn×1, flash_attn_varle
 
 ```bash
 # 需要 GPU + torch + transformers（不能进 CI）
-cd 02_prefill_decode_cpu_gpu/experiments && python profile_real_gpu.py \
-    --out ../../docs/results/gpu_profile.json
-cd ../.. && python scripts/recalibrate_from_gpu_profile.py   # 反推参数修正量
+cd loi/prefill_decode/experiments && python profile_real_gpu.py \
+    --out ../../../docs/results/gpu_profile.json
+cd ../../.. && python scripts/recalibrate_from_gpu_profile.py   # 反推参数修正量
 ```
 
 ## 设计原则
