@@ -1,132 +1,132 @@
-# 实验结果汇总（自动生成，请勿手工编辑）
+# Experiment Results (auto-generated — do not edit by hand)
 
-- 模拟时钟：1 decode step = 20 ms（虚拟时间，结果确定可复现，与运行平台无关）
-- 原始数据：`docs/results/experiment_results.json`（含生成时间与运行环境）
+- Simulation clock: 1 decode step = 20 ms (virtual time — deterministic and platform-independent)
+- Raw data: `docs/results/experiment_results.json` (includes timestamp and host metadata)
 
-重新生成：`python scripts/run_all_experiments.py && python scripts/render_results_md.py`
+Regenerate with: `python scripts/run_all_experiments.py && python scripts/render_results_md.py`
 
-## 01 调度：长尾阻塞场景（burst）
+## 01 Scheduling — burst long-tail scenario
 
-负载：4 个 8192-out 长请求 + 32 个短请求同时到达，batch=6，KV=8192 blocks。单位 ms。
+Workload: 4 long requests (8192-block KV budget) plus 32 short requests arriving at once; batch = 6, KV = 8192 blocks. Latencies in ms.
 
-| 调度策略 | 短P50 | 短P99 | 长P50 | 长P99 | 完成 | makespan(s) | KV峰值 |
+| Policy | Short P50 | Short P99 | Long P50 | Long P99 | Done | Makespan (s) | KV peak |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | v1 FCFS | 148480 | 209920 | 163840 | 163840 | 36/36 | 210 | 2694 |
 | v2 LongOutputAware | 20480 | 102400 | 245760 | 250880 | 36/36 | 251 | 2548 |
 | v3 AgingPriority | 20480 | 189440 | 204800 | 204800 | 36/36 | 205 | 2518 |
 | v4 DynamicBatch | 20480 | 161400 | 204760 | 265260 | 36/36 | 265 | 2284 |
 
-相对 v1(FCFS) 的变化：
+Change relative to v1 (FCFS):
 
-| 调度策略 | 短P99 变化 | 长P99 变化 |
+| Policy | Short P99 change | Long P99 change |
 | :--- | ---: | ---: |
 | v2 LongOutputAware | -51.2% | +53.1% |
 | v3 AgingPriority | -9.8% | +25.0% |
 | v4 DynamicBatch | -23.1% | +61.9% |
 
-## 01 调度：持续短请求压力（防饿死）
+## 01 Scheduling — sustained pressure (starvation guarantee)
 
-负载：2 个长请求 + 500 个短请求（开头占满 batch，之后每 60 步来一个），上限 30000 步。
+Workload: 2 long requests plus 500 short requests (batch saturated at t=0, then one arrival every 60 steps); limit 30000 steps.
 
-| 调度策略 | 完成/总数 | 长请求完成 | 长请求P99(ms) | 抢占 |
+| Policy | Completed / total | Long requests done | Long P99 (ms) | Preemptions |
 | :--- | ---: | ---: | ---: | ---: |
 | v1 FCFS | 222/502 | 2/2 | 163840 | 0 |
-| v2 LongOutputAware | 389/502 | 0/2 | **未完成（饿死）** | 0 |
+| v2 LongOutputAware | 389/502 | 0/2 | **not completed** | 0 |
 | v3 AgingPriority | 222/502 | 2/2 | 194560 | 0 |
 | v4 DynamicBatch | 222/502 | 2/2 | 209560 | 0 |
 
-## 02 chunked prefill：chunk size 调优
+## 02 Chunked prefill — chunk-size tuning
 
-模型 `decode_step_ms(chunk) = 12.0 + 0.004 * chunk`，目标 ≤ 25.0 ms。
+Model: `decode_step_ms(chunk) = 12.0 + 0.004 * chunk`, target ≤ 25.0 ms.
 
-| chunk | decode_step_ms | prefill 开销倍数 | prefill 总耗时(ms) | 满足目标 |
+| chunk | decode_step_ms | prefill overhead | prefill total (ms) | meets target |
 | :--- | ---: | ---: | ---: | ---: |
-| 32 | 12.13 | 1.800 | 324.0 | 是 |
-| 64 | 12.26 | 1.400 | 252.0 | 是 |
-| 128 | 12.51 | 1.200 | 216.0 | 是 |
-| 256 | 13.02 | 1.100 | 198.0 | 是 |
-| 512 | 14.05 | 1.050 | 189.0 | 是 |
-| 1024 | 16.10 | 1.025 | 184.5 | 是 |
-| 2048 | 20.19 | 1.012 | 182.2 | 是 |
+| 32 | 12.13 | 1.800 | 324.0 | yes |
+| 64 | 12.26 | 1.400 | 252.0 | yes |
+| 128 | 12.51 | 1.200 | 216.0 | yes |
+| 256 | 13.02 | 1.100 | 198.0 | yes |
+| 512 | 14.05 | 1.050 | 189.0 | yes |
+| 1024 | 16.10 | 1.025 | 184.5 | yes |
+| 2048 | 20.19 | 1.012 | 182.2 | yes |
 
-最优：`chunk_size=2048`，预期 decode 单步 20.19 ms，prefill 开销 ×1.012。
+Best: `chunk_size=2048`, expected decode step 20.19 ms, prefill overhead ×1.012.
 
-## 02 prefill/decode：分离部署 vs 交织
+## 02 Prefill/decode — disaggregated vs colocated
 
-负载 2048 in / 8192 out，decode 单步预算 25.0 ms。单步延迟分布为模型假设，可替换为真实 profile。
+Workload 2048 in / 8192 out, decode step budget 25.0 ms. Step-latency distributions are model assumptions; substitute a real profile.
 
-| 部署方式 | decode P50 | decode P95 | decode P99 | 标准差 | decode 总耗时(s) | 端到端(s) | 超预算步占比 |
+| Deployment | decode P50 | decode P95 | decode P99 | stdev | decode total (s) | end-to-end (s) | steps over budget |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | interleaved | 28.0 | 41.2 | 46.5 | 8.0 | 229.6 | 229.8 | 64.9% |
 | disaggregated | 16.0 | 19.3 | 20.6 | 2.0 | 131.1 | 131.3 | 0.0% |
 
-- decode 总耗时下降 **42.9%**
-- decode P99 下降 **55.7%**
-- 超出单步预算的比例：64.9% → 0.0%
+- decode total time: **-42.9%**
+- decode P99: **-55.7%**
+- steps over budget: 64.9% → 0.0%
 
-## 03 kernel 选择与退化检测
+## 03 Kernel selection and degradation detection
 
-varlen 阈值：`seq_len > 4096`（inspector 与 selector 共用同一常量）。
+varlen threshold: `seq_len > 4096` (shared constant between the inspector and the selector).
 
-| seq_len | 推荐 kernel | 支持 varlen |
+| seq_len | recommended kernel | varlen capable |
 | :--- | ---: | ---: |
-| 512 | flash_attn | 否 |
-| 2048 | flash_attn | 否 |
-| 4096 | flash_attn | 否 |
-| 8192 | flash_attn_varlen | 是 |
-| 16384 | flash_attn_varlen | 是 |
-| 32768 | flash_attn_varlen | 是 |
+| 512 | flash_attn | no |
+| 2048 | flash_attn | no |
+| 4096 | flash_attn | no |
+| 8192 | flash_attn_varlen | yes |
+| 16384 | flash_attn_varlen | yes |
+| 32768 | flash_attn_varlen | yes |
 
-退化检测灵敏度（基线 8.0 ms@4K，报警倍率 ×2）：
+Degradation-detection sensitivity (baseline 8.0 ms at 4K, alert ratio ×2):
 
-| seq_len | 基线(ms) | 报警阈值(ms) | 退化×1.5 | 退化×2.0 | 退化×4.0 |
+| seq_len | baseline (ms) | alert threshold (ms) | degradation ×1.5 | ×2.0 | ×4.0 |
 | :--- | ---: | ---: | ---: | ---: | ---: |
-| 512 | 1.0 | 2.0 | 漏报 | 漏报 | 检出 |
-| 2048 | 4.0 | 8.0 | 漏报 | 漏报 | 检出 |
-| 4096 | 8.0 | 16.0 | 漏报 | 漏报 | 检出 |
-| 8192 | 16.0 | 32.0 | 漏报 | 漏报 | 检出 |
-| 16384 | 32.0 | 64.0 | 漏报 | 漏报 | 检出 |
-| 32768 | 64.0 | 128.0 | 漏报 | 漏报 | 检出 |
+| 512 | 1.0 | 2.0 | missed | missed | detected |
+| 2048 | 4.0 | 8.0 | missed | missed | detected |
+| 4096 | 8.0 | 16.0 | missed | missed | detected |
+| 8192 | 16.0 | 32.0 | missed | missed | detected |
+| 16384 | 32.0 | 64.0 | missed | missed | detected |
+| 32768 | 64.0 | 128.0 | missed | missed | detected |
 
-## 05 KV 容量与三级缓存
+## 05 KV capacity and the three-tier cache
 
-序列长度 8192 tokens，单卡 80GB，利用率 90%。
+Sequence length 8192 tokens, single 80 GB GPU at 90% utilization.
 
-| 模型 | KV/token (KiB) | 8K 总占用 (GiB) | 每 1K-token block (MiB) | 并发上限 |
+| Model | KV/token (KiB) | 8K total (GiB) | per 1K-token block (MiB) | max concurrency |
 | :--- | ---: | ---: | ---: | ---: |
 | llama3-8b (GQA, 8 kv heads) | 128.0 | 1.0 | 128.0 | 72 |
 | llama2-7b (MHA, 32 kv heads) | 512.0 | 4.0 | 512.0 | 18 |
 | llama3-70b (GQA, 8 kv heads) | 320.0 | 2.5 | 320.0 | 28 |
 | llama2-70b (MHA, 64 kv heads) | 2560.0 | 20.0 | 2560.0 | 3 |
 
-三级缓存模拟：32 个 8192 长请求 = 256 个 block × 128 MiB = **32.0 GiB** KV。
+Three-tier cache simulation: 32 x 8192-token requests = 256 blocks x 128 MiB = **32.0 GiB** of KV.
 
-| 层级 | 容量(MiB) | 占用(MiB) | 块数 | 命中次数 | 命中占比 |
+| Tier | Capacity (MiB) | Used (MiB) | Blocks | Hits | Hit share |
 | :--- | ---: | ---: | ---: | ---: | ---: |
 | GPU | 24576 | 24576 | 192 | 438 | 97.8% |
 | CPU | 131072 | 9472 | 74 | 10 | 2.2% |
-| 磁盘 | 524288 | 0 | 0 | 0 | 0.0% |
+| Disk | 524288 | 0 | 0 | 0 | 0.0% |
 
-- 总访问 448 次，命中率 100.0%，miss 0
-- 离开 GPU 的 block：74 个
-- 断点续写回取最早 block：成功 32 个
+- 448 accesses, hit rate 100.0%, misses 0
+- Blocks migrated off GPU: 74
+- Earliest blocks revived on checkpoint resume: 32 succeeded
 
-## 06 端到端小说生成 pipeline
+## 06 End-to-end novel-generation pipeline
 
-| 指标 | 数值 |
+| Metric | Value |
 | :--- | ---: |
-| 生成 tokens | 7534 |
-| 完成进度 | 92% |
-| checkpoint 数 | 5 |
-| checkpoint 位置 | 1505, 3017, 4517, 6034, 7534 |
-| KV 每 block | 128.0 MiB |
-| 8192 tokens KV 总量 | 1.0 GiB |
-| GPU 占用 | 512 MiB |
-| CPU 占用 | 640 MiB |
-| 离开 GPU 的 block | 5 |
-| 断点续写回取 | 2 |
-| KV 预算动作 | allow×4, swap×1 |
-| kernel 选择 | flash_attn×1, flash_attn_varlen×4 |
-| 质量 repeat_score | 0.212 |
+| Generated tokens | 7534 |
+| Progress | 92% |
+| Checkpoints | 5 |
+| Checkpoint positions | 1505, 3017, 4517, 6034, 7534 |
+| KV per block | 128.0 MiB |
+| KV total at 8192 tokens | 1.0 GiB |
+| GPU used | 512 MiB |
+| CPU used | 640 MiB |
+| Blocks migrated off GPU | 5 |
+| Blocks revived on resume | 2 |
+| KV budget actions | allow×4, swap×1 |
+| Kernel selection | flash_attn×1, flash_attn_varlen×4 |
+| Quality repeat_score | 0.212 |
 
-> 注：pipeline 里的「续写」是确定性伪文本（真实部署替换为 LLM 调用即可），这里的数字用于验证各层协同逻辑，不代表模型质量。
+> Note: the pipeline's continuations are deterministic pseudo-text (swap in a real LLM call for production). These figures validate the cross-layer orchestration, not model quality.

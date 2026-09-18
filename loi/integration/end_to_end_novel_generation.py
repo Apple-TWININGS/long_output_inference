@@ -145,7 +145,7 @@ class NovelPipeline:
             qrep = self.quality.check(seg, recent_tokens=list(seg[-64:]))
             if qrep.degraded:
                 if self.verbose:
-                    print(f"  [quality] 章节 {ch.title} 退化: {qrep.reason} → 提前截断")
+                    print(f"  [quality] chapter {ch.title} degraded: {qrep.reason} → truncated early")
                 break
 
             # 4. KV 生命周期：上下文每增长 1024 tokens 就多占一个 KV block，
@@ -166,11 +166,11 @@ class NovelPipeline:
             action_hist[action.value] += 1
             if action is BudgetAction.SWAP:
                 if self.verbose:
-                    print(f"  [kv] 水位 {self.budget.ratio(tokens):.0%} ≥ "
-                          f"{self.budget.swap_threshold:.0%} → swap/offload 到 CPU/磁盘")
+                    print(f"  [kv] watermark {self.budget.ratio(tokens):.0%} ≥ "
+                          f"{self.budget.swap_threshold:.0%} → swap/offload to CPU/disk")
             elif action is BudgetAction.ABORT:
                 if self.verbose:
-                    print(f"  [kv] 水位 {self.budget.ratio(tokens):.0%} → abort，截断生成")
+                    print(f"  [kv] watermark {self.budget.ratio(tokens):.0%} → abort, truncate generation")
                 break
 
             # 6. kernel 选择（按当前累计长度，含 2048 的 prompt 前缀）
@@ -222,19 +222,19 @@ def collect(verbose: bool = True) -> dict:
     res = NovelPipeline(max_tokens=8192, verbose=verbose).generate(
         "写一篇关于深海探索的科幻短篇小说")
     if verbose:
-        print("=== 端到端小说生成 pipeline ===")
+        print("=== End-to-end novel generation pipeline ===")
         print("outline:", res["outline"])
-        print(f"生成 tokens≈{res['tokens']}（进度 {res['progress']:.0%}），"
-              f"耗时 {res['elapsed_s']}s，checkpoints={res['checkpoints']} "
+        print(f"Generated tokens≈{res['tokens']} (progress {res['progress']:.0%}), "
+              f"elapsed {res['elapsed_s']}s, checkpoints={res['checkpoints']} "
               f"@ {res['checkpoint_steps']}")
-        print(f"KV: 每 block {res['kv_axis']['kv_mib_per_block']} MiB"
-              f"（{res['kv_axis']['tokens_per_block']} tokens）；"
-              f"8192 tokens 全程约 {res['kv_axis']['kv_gb_at_max_tokens']} GiB")
-        print(f"KV 预算动作分布: {res['kv_budget_actions']}；"
-              f"离开 GPU 的 block 数: {res['migrated_blocks']}，"
-              f"回访取回: {res['revived_blocks']}")
+        print(f"KV: {res['kv_axis']['kv_mib_per_block']} MiB per block "
+              f"({res['kv_axis']['tokens_per_block']} tokens); "
+              f"about {res['kv_axis']['kv_gb_at_max_tokens']} GiB over the full 8192 tokens")
+        print(f"KV budget action distribution: {res['kv_budget_actions']}; "
+              f"blocks that left the GPU: {res['migrated_blocks']}, "
+              f"revived by refetch: {res['revived_blocks']}")
         print("cache:", res["cache_stats"])
-        print("kernel 选择分布:", res["kernel_choices"])
+        print("kernel choice distribution:", res["kernel_choices"])
         print("quality:", res["quality"])
     # text 太长，不进 JSON（避免结果文件里塞几千字）
     payload = {k: v for k, v in res.items() if k != "text"}

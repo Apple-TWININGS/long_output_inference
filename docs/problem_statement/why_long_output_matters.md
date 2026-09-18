@@ -1,59 +1,70 @@
-# 为什么长输出是个值得单独优化的问题
+# Why Long-Output Inference Deserves Its Own Optimization Effort
 
-## 商业价值
+## Business value
 
-长文生成正在成为 LLM 产品的核心差异化能力：
+Long-form generation is becoming a core differentiator for LLM products:
 
-- **创意写作**：小说、剧本、长篇小说章节（4K~32K tokens）
-- **专业文档**：研究报告、法律意见、技术白皮书
-- **Agent 长链路**：多步推理 + 工具调用 + 最终长回答
+- **Creative writing**: novels, screenplays, long-form chapters (4K–32K tokens)
+- **Professional documents**: research reports, legal opinions, technical whitepapers
+- **Long-horizon agents**: multi-step reasoning + tool calls + a long final answer
 
-这些场景的输入往往不短（2K context），输出要求更长（8K+），
-和早期"chat 短问答"的负载画像完全不同。
+These workloads rarely have short inputs (2K context) and they ask for much longer
+outputs (8K+), so their load profile looks nothing like the early "short chat Q&A" case.
 
-## 技术挑战：它为什么不是"把 max_tokens 调大"
+## The technical challenge: why "just raise max_tokens" doesn't work
 
-1. **时延结构变了**。短输出时 prefill 占主导；长输出时 decode 步数成百上千，
-   decode 的累计时延才是大头，且每一步都受 batch 内其他请求影响。
+1. **The latency structure changes.** With short outputs, prefill dominates. With long
+   outputs, decode runs for hundreds or thousands of steps, so accumulated decode
+   latency is what matters, and every step is affected by the other requests in the batch.
 
-   实测（`docs/results/summary.md`）：2048 in / 8192 out 下
-   **decode 占总时延 99.9%**，prefill 只占 0.1%。把 prefill 优化到 0，总时延也只降 0.1%。
+   Measured (`docs/results/summary.md`): at 2048 in / 8192 out,
+   **decode accounts for 99.9% of total latency** while prefill accounts for just 0.1%.
+   Driving prefill to zero would cut total latency by 0.1%.
 
-2. **KV cache 成为第一资源**。一个 8K 输出请求的 KV 占用可能是一个 512 输出请求的 16 倍，
-   它会长时间占住显存，挤掉其他请求的 cache。
+2. **KV cache becomes the primary resource.** A single 8K-output request can hold 16×
+   the KV footprint of a 512-output request, and it pins that memory for a long time,
+   crowding out cache for other requests.
 
-   实测（`loi/kv/experiments/kv_capacity_scan.py`，单卡 80GB）：
-   llama3-8b 的 8K 请求占 **1.0 GiB**、并发上限 72；llama2-7b（无 GQA）占 **4.0 GiB**、
-   上限只有 18；32 个并发 8K 请求合计 **32 GiB**，必须靠三级缓存换出。
+   Measured (`loi/kv/experiments/kv_capacity_scan.py`, single 80 GB GPU):
+   an 8K request on llama3-8b occupies **1.0 GiB** with a concurrency ceiling of 72;
+   llama2-7b (no GQA) occupies **4.0 GiB** with a ceiling of only 18; 32 concurrent
+   8K requests total **32 GiB**, which only a three-tier cache with offloading can absorb.
 
-3. **尾延迟（tail latency）恶化**。一个慢请求会拖慢整个 batch 的完成时间，
-   P99 延迟呈非线性上升。
+3. **Tail latency degrades.** One slow request stretches the completion time of the whole
+   batch, and P99 latency rises non-linearly.
 
-   实测（长尾阻塞场景：4 个 8K 长请求 + 32 个短请求同时到达，batch=6）：
+   Measured (long-tail blocking scenario: 4 long 8K requests plus 32 short requests
+   arriving together, batch = 6):
 
-   | 调度策略 | 短请求 P50 | 短请求 P99 | 长请求 P99 |
+   | Scheduling policy | Short P50 | Short P99 | Long P99 |
    |---|---:|---:|---:|
-   | v1 FCFS（默认策略） | 148.5 s | **209.9 s** | 163.8 s |
-   | v2 长输出感知 | 20.5 s | **102.4 s** | 250.9 s |
+   | v1 FCFS (default policy) | 148.5 s | **209.9 s** | 163.8 s |
+   | v2 long-output-aware | 20.5 s | **102.4 s** | 250.9 s |
 
-   默认策略下短请求 P99 是 P50 的 **1.41 倍**，而长输出感知调度把 P99 砍掉 51.2%
-   —— 代价是长请求 P99 上升 53.1%。**这是取舍，不是免费午餐**，
-   所以 v3/v4 才要在"短请求尾延迟"和"长请求不被饿死"之间继续找平衡。
+   Under the default policy, short-request P99 is **1.41×** its P50, while
+   long-output-aware scheduling cuts P99 by 51.2% — and raises long-request P99 by 53.1%
+   in exchange. That trade-off is exactly why v3/v4 keep searching for a balance between
+   "short-request tail latency" and "long requests must not starve".
 
-4. **质量会随长度退化**。模型在长生成中容易重复、跑偏、提前"结束感"，
-   等问题发现时算力已经浪费。
+4. **Quality degrades with length.** Over a long generation, models tend to repeat
+   themselves, drift off topic, or reach a premature sense of "ending" — and by the time
+   the problem is visible, the compute has already been spent.
 
-   本仓库的判据是重复 n-gram 占比（`04_.../quality_monitor.py`）：
-   `repeat_ratio ≥ 0.25` 或连续 16 个 token 内只有 ≤2 个不同值即判定退化。
-   端到端 pipeline 中正常文本测得 `repeat_score = 0.212`（不误报），
-   而重复文本会立刻被判退化。
+   This repo's criterion is the repeated n-gram ratio (`04_.../quality_monitor.py`):
+   a generation is flagged as degenerate when `repeat_ratio ≥ 0.25`, or when any 16
+   consecutive tokens contain ≤2 distinct values. In the end-to-end pipeline, normal text
+   measures `repeat_score = 0.212` (no false positive), while repetitive text is flagged
+   immediately.
 
-## 结论
+## Conclusion
 
-长输出不是"推理的加长版"，而是**一段需要被调度的长任务流**。
-它需要独立的调度策略、独立的 KV 资源管理、独立的生成质量监控——
-这正是本仓库各层要解决的问题。
+Long-output inference is not "inference with the length turned up" — it is **a long stream
+of tasks that has to be scheduled**. It needs its own scheduling policy, its own KV
+resource management, and its own generation-quality monitoring, which is precisely what
+the layers of this repo address.
 
-而且这四件事**互相冲突**：压短请求尾延迟会牺牲长请求，防饿死又会牺牲短请求尾延迟，
-省 KV 就得增加换入换出。本仓库的价值就在于把每个取舍都量化出来
-（`docs/results/summary.md`），让你按业务目标选一个点，而不是背一个"最优配置"。
+These four concerns also **pull against one another**: tightening short-request tail
+latency costs long requests, preventing starvation costs short-request tail latency, and
+saving KV means more swapping in and out. The value of this repo is that it quantifies
+every one of those trade-offs (`docs/results/summary.md`), so you can pick the operating
+point that matches your business goal instead of memorizing a single "optimal configuration".

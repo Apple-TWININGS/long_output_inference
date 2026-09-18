@@ -47,11 +47,11 @@ def collect(verbose: bool = True) -> dict:
     table = km.model_table(seq_len=SEQ_LEN, gpu_gb=GPU_GB,
                            tokens_per_block=TOKENS_PER_BLOCK)
     if verbose:
-        print(f"=== A. KV 占用与并发（序列 {SEQ_LEN} tokens，单卡 {GPU_GB:.0f}GB，"
-              f"利用率 90%）===")
+        print(f"=== A. KV footprint and concurrency (sequence {SEQ_LEN} tokens, single card {GPU_GB:.0f}GB, "
+              f"utilization 90%) ===")
         print(_ru.table(
-            ["模型", "KV/token(KiB)", "8K 总占用(GiB)", "每 1K-token block(MiB)",
-             "并发上限"],
+            ["Model", "KV/token(KiB)", "8K total(GiB)", "per 1K-token block(MiB)",
+             "Max concurrency"],
             [[r["model"], f"{r['kv_per_token_kib']}", f"{r['kv_gb_at_8k']}",
               f"{r['block_mib']}", str(r["max_concurrency_80g"])] for r in table]))
 
@@ -87,24 +87,24 @@ def collect(verbose: bool = True) -> dict:
     total_blocks = SIM["n_requests"] * blocks_per_req
     revived_ok = sum(1 for b in revived if b is not None)
     if verbose:
-        print(f"\n=== B. 三级缓存模拟：{SIM['n_requests']} 个 {SEQ_LEN} 长请求，"
-              f"共 {total_blocks} 个 block × {block_mib:.0f} MiB = "
+        print(f"\n=== B. Three-tier cache simulation: {SIM['n_requests']} long requests of {SEQ_LEN} tokens, "
+              f"{total_blocks} blocks × {block_mib:.0f} MiB = "
               f"{total_blocks * block_mib / 1024:.1f} GiB KV ===")
         print(_ru.table(
-            ["层级", "容量(MiB)", "占用(MiB)", "块数", "命中次数", "命中占比"],
+            ["Tier", "Capacity(MiB)", "Used(MiB)", "Blocks", "Hits", "Hit share"],
             [["GPU", str(SIM["gpu_mb"]), f"{st['gpu_used_mb']:.0f}",
               str(st["gpu_blocks"]), str(st["hits"]["gpu"]),
               f"{st['hits']['gpu'] / accesses:.1%}"],
              ["CPU", str(SIM["cpu_mb"]), f"{st['cpu_used_mb']:.0f}",
               str(st["cpu_blocks"]), str(st["hits"]["cpu"]),
               f"{st['hits']['cpu'] / accesses:.1%}"],
-             ["磁盘", str(SIM["disk_mb"]), f"{st['disk_used_mb']:.0f}",
+             ["Disk", str(SIM["disk_mb"]), f"{st['disk_used_mb']:.0f}",
               str(st["disk_blocks"]), str(st["hits"]["disk"]),
               f"{st['hits']['disk'] / accesses:.1%}"]]))
-        print(f"  访问 {accesses} 次，整体命中率 {st['hit_rate']:.1%}（miss {st['misses']}），"
-              f"离开 GPU 的 block {st['cpu_blocks'] + st['disk_blocks']} 个，"
-              f"连磁盘都放不下而丢弃 {st['dropped_mb']:.0f} MiB")
-        print(f"  断点续写回取 {len(earliest_keys)} 个最早 block，成功 {revived_ok} 个")
+        print(f"  {accesses} accesses, overall hit rate {st['hit_rate']:.1%} (miss {st['misses']}), "
+              f"{st['cpu_blocks'] + st['disk_blocks']} blocks left the GPU, "
+              f"{st['dropped_mb']:.0f} MiB dropped (did not fit on disk either)")
+        print(f"  checkpoint-resume refetch took {len(earliest_keys)} earliest blocks, {revived_ok} succeeded")
 
     return {
         "experiment": "kv_capacity_scan",

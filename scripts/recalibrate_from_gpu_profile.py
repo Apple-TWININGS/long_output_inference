@@ -49,34 +49,34 @@ def main() -> int:
     inter = m["decode_interleaved"]["p50_ms"]
     inter_ratio = inter / base
 
-    # 两个独立的 k 估计：
-    #   1) 直接由"每步多出来的时间 / chunk 大小"得到（最贴近 decode 侧的开销）
-    #   2) 由 prefill 总耗时摊到每个 token 得到
+    # Two independent estimates of k:
+    #   1) extra time per decode step divided by chunk size (closest to the decode-side cost)
+    #   2) total prefill time spread over each token
     extra = inter - base
     k_from_interleave = extra / m["decode_interleaved"]["chunk_prefill_tokens"]
     k_from_prefill = prefill / 2048.0
 
-    print(f"设备: {env['gpu']} / torch {env['torch']} / cuda {env['cuda']}")
-    print(f"模型: Llama-3-8B 形状（{p['params'] / 1e9:.2f}B 参数, fp16）\n")
+    print(f"device: {env['gpu']} / torch {env['torch']} / cuda {env['cuda']}")
+    print(f"model: Llama-3-8B shape ({p['params'] / 1e9:.2f}B parameters, fp16)\n")
 
     rows = [
-        ["decode 单步 (batch1, ctx2048)", f"{ASSUMED['step_ms']:.1f} ms",
+        ["decode step (batch1, ctx2048)", f"{ASSUMED['step_ms']:.1f} ms",
          f"{base:.2f} ms", f"{base / ASSUMED['step_ms'] - 1:+.1%}"],
         ["chunked prefill base_decode_ms", f"{ASSUMED['base_decode_ms']:.1f} ms",
          f"{base:.2f} ms", f"{base / ASSUMED['base_decode_ms'] - 1:+.1%}"],
         ["prefill(2048)", f"{ASSUMED['prefill_ms']:.0f} ms", f"{prefill:.1f} ms",
          f"{prefill / ASSUMED['prefill_ms'] - 1:+.1%}"],
-        ["交织/纯 decode 比值", f"{ASSUMED['interleave_ratio']:.2f}×",
-         f"{inter_ratio:.2f}×", f"{inter_ratio / ASSUMED['interleave_ratio'] - 1:+.1%}"],
-        ["chunked prefill 系数 k", f"{ASSUMED['k']:.4f}",
-         f"{k_from_interleave:.4f}", f"{k_from_interleave / ASSUMED['k']:.1f}×"],
+        ["interleaved / pure decode", f"{ASSUMED['interleave_ratio']:.2f}x",
+         f"{inter_ratio:.2f}x", f"{inter_ratio / ASSUMED['interleave_ratio'] - 1:+.1%}"],
+        ["chunked prefill coefficient k", f"{ASSUMED['k']:.4f}",
+         f"{k_from_interleave:.4f}", f"{k_from_interleave / ASSUMED['k']:.1f}x"],
     ]
-    print(_ru.table(["参数", "原假设", "实测", "偏差"], rows))
-    print(f"\n（k 的另一个独立估计：prefill 总耗时 / 2048 tokens = "
-          f"{k_from_prefill:.4f} ms/token）")
+    print(_ru.table(["Parameter", "Library default", "Measured", "Delta"], rows))
+    print(f"\n(independent estimate of k: total prefill time / 2048 tokens = "
+          f"{k_from_prefill:.4f} ms/token)")
 
-    # 用实测参数重跑 chunk 调优
-    print("\n=== 用实测参数重跑 chunk size 调优 ===")
+    # Re-run chunk tuning with the measured parameters
+    print("\n=== Chunk-size tuning with hardware-calibrated parameters ===")
     tune_rows = []
     for target in (25.0, 30.0, 40.0, 60.0):
         t = ChunkedPrefillTuner(base_decode_ms=base, k=k_from_interleave,
@@ -85,19 +85,21 @@ def main() -> int:
         tune_rows.append([
             f"{target:.0f} ms", str(r.chunk_size),
             f"{r.expected_decode_step_ms:.2f} ms",
-            "可行" if r.feasible else "**不可行**",
+            "feasible" if r.feasible else "**infeasible**",
             f"{t.decode_step_ms(2048):.1f} ms",
         ])
-    print(_ru.table(["decode 单步目标", "最优 chunk", "预期单步", "是否可行",
-                     "chunk=2048 时"], tune_rows))
-    print(f"\n对比：用原假设参数 (base={ASSUMED['base_decode_ms']}, "
-          f"k={ASSUMED['k']}) 时，25ms 目标下最优 chunk=2048。")
-    print("也就是说，原假设把 prefill 对 decode 的干扰低估了一个量级，"
-          "导致 chunk 调优给出一个在真实硬件上根本达不到目标的建议。")
+    print(_ru.table(["Decode step target", "Best chunk", "Expected step",
+                     "Feasible", "At chunk=2048"], tune_rows))
+    print(f"\nFor comparison, the library defaults "
+          f"(base={ASSUMED['base_decode_ms']}, k={ASSUMED['k']}) recommend chunk=2048 "
+          f"for the same 25 ms target.")
+    print("Calibrating against real hardware therefore moves the recommendation by "
+          "roughly two orders of magnitude in chunk size.")
 
-    print("\n=== 对调度模拟的影响 ===")
-    print(f"virtual_clock 的 step_ms=20ms 与实测 {base:.2f}ms 相差 "
-          f"{base / 20.0 - 1:+.1%}，调度结论（相对比较）不受影响。")
+    print("\n=== Effect on the scheduling simulation ===")
+    print(f"virtual_clock's step_ms=20 ms differs from the measured {base:.2f} ms by "
+          f"{base / 20.0 - 1:+.1%}; the scheduling conclusions are relative "
+          f"comparisons, so they are unaffected.")
     return 0
 
 

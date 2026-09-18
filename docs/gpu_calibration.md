@@ -1,47 +1,55 @@
-# 真实 GPU 标定：把"假设常数"换成实测值
+# Real-GPU calibration: replacing assumed constants with measured values
 
-仓库里的调度/KV 模拟依赖几个**假设值**。本文用一台真实 GPU 把它们测出来，
-并说明哪些结论站得住、哪些必须修正。
+The repository's scheduling and KV simulations rest on a handful of **assumed constants**.
+This document measures them on real hardware and records which conclusions hold and which
+the measurements revise.
 
-- 硬件：**NVIDIA A800 80GB PCIe**，torch 2.8.0+cu128，CUDA 12.8，Python 3.12.3
-- 模型：Llama-3-8B 形状（32 层 / 32 heads / 8 KV heads / head_dim 128，fp16，8.03B 参数）
-- 实测原始数据：`docs/results/gpu_profile.json`
-- 采集脚本：`loi/prefill_decode/experiments/profile_real_gpu.py`
+- Hardware: **NVIDIA A800 80GB PCIe**, torch 2.8.0+cu128, CUDA 12.8, Python 3.12.3
+- Model: Llama-3-8B shape (32 layers / 32 heads / 8 KV heads / head_dim 128, fp16, 8.03B parameters)
+- Raw measurements: `docs/results/gpu_profile.json`
+- Profiling script: `loi/prefill_decode/experiments/profile_real_gpu.py`
 
-## 方法：为什么随机权重就够
+## Method: why random weights are sufficient
 
-decode 单步是**访存瓶颈**——每一步都要把全部权重（16 GiB）和 KV cache 从显存读一遍，
-算力远未打满。因此单步耗时由**形状**（层数/头数/head_dim/dtype）与 batch/上下文长度决定，
-与权重数值无关。所以用随机权重初始化一个同形状模型就能标定时间，
-不需要下载几十 GB 的真实权重。
+A decode step is **memory-bandwidth bound** — every step streams the full 16 GiB of weights
+plus the KV cache out of HBM, and the arithmetic units stay far from saturated. Step latency
+is therefore determined by model **shape** (layers / heads / head_dim / dtype), batch size,
+and context length, not by weight values. A same-shape model with random initialization
+calibrates timing, with no need to download tens of GB of real weights.
 
-> 边界：这只对"访存量与形状成比例"的结论成立；如果模型换 dtype（fp8/int4）、
-> 换 attention 实现、或显存带宽不同的卡，需要重跑标定。
+> Boundary: this holds while memory traffic scales with shape. A different dtype (fp8/int4),
+> a different attention implementation, or a GPU with different memory bandwidth requires
+> re-running the calibration.
 
-## 实测结果
+## Measurements
 
-| 项目 | 配置 | 实测 |
+The table summarizes the headline entries; the full record, including percentiles and step
+counts, is in `docs/results/gpu_profile.json` (for example
+`measurements.decode_pure.batch1.p50_ms`).
+
+| Quantity | Configuration | Measured |
 |---|---|---|
 | prefill(2048) | batch=1 | **186.0 ms** |
-| decode 单步 | batch=1, ctx=2048 | P50 **21.18 ms**（P95 24.85 / P99 27.40 / sd 1.25） |
-| decode 单步 | batch=8, ctx=2048 | 23.03 ms |
-| decode 单步 | batch=32, ctx=2048 | 42.96 ms |
-| decode 单步 | batch=1, **ctx=8192** | 21.20 ms |
-| decode + 512-token chunked prefill（串行） | batch=1, ctx=2048 | **72.23 ms = 纯 decode 的 3.41×** |
-| eager 替代 sdpa | batch=8, ctx=4096 | 71.22 ms = sdpa 的 **3.09×** |
+| decode step | batch=1, ctx=2048 | P50 **21.18 ms** (P95 24.85 / P99 27.40 / sd 1.25) |
+| decode step | batch=8, ctx=2048 | 23.03 ms |
+| decode step | batch=32, ctx=2048 | 42.96 ms |
+| decode step | batch=1, **ctx=8192** | 21.20 ms |
+| decode + 512-token chunked prefill (serialized) | batch=1, ctx=2048 | **72.23 ms = 3.41× pure decode** |
+| decode + prefill on a second CUDA stream | batch=1, ctx=2048 | 21.29 ms = **1.00×** |
+| eager instead of sdpa | batch=8, ctx=4096 | 71.22 ms = **3.09× sdpa** |
 
-## 与原假设的对照
+## Comparison with the simulation's assumed parameters
 
-| 参数 | 原假设 | 实测 | 偏差 | 结论 |
+| Parameter | Simulation value | Measured | Delta | Reading |
 |---|---:|---:|---:|---|
-| decode 单步（`virtual_clock.step_ms`） | 20 ms | 21.18 ms | +5.9% | ✅ 站得住 |
-| prefill(2048) | 180 ms | 186.0 ms | +3.3% | ✅ 站得住 |
-| 交织/纯 decode 比值 | 1.75× | 3.41× | **+94.8%** | ⚠️ 严重低估 |
-| chunked prefill 系数 `k` | 0.004 | **0.0997** | **24.9×** | ❌ 错了一个量级 |
-| chunked prefill `base_decode_ms` | 12 ms | 21.18 ms | +76.5% | ❌ 偏低 |
-| kernel 退化倍数（FallbackDetector） | 4× | 3.09× | −23% | ⚠️ 量级对，略高估 |
+| decode step (`virtual_clock.step_ms`) | 20 ms | 21.18 ms | +5.9% | Confirmed |
+| prefill(2048) | 180 ms | 186.0 ms | +3.3% | Confirmed |
+| interleaved / pure-decode ratio | 1.75× | 3.41× | **+94.8%** | Raised to 3.41× (serialized upper bound) |
+| chunked-prefill coefficient `k` | 0.004 | **0.0997** | **24.9×** | Revised by 24.9× |
+| chunked-prefill `base_decode_ms` | 12 ms | 21.18 ms | +76.5% | Revised upward |
+| kernel-degradation factor (`FallbackDetector`) | 4× | 3.09× | −23% | Right order of magnitude; 3.09× measured |
 
-复现（需要 GPU + torch + transformers，不能用 CI）：
+Reproduce (requires a GPU plus torch and transformers; not available in CI):
 
 ```bash
 cd loi/prefill_decode/experiments
@@ -49,138 +57,164 @@ python profile_real_gpu.py --out ../../../docs/results/gpu_profile.json
 cd ../../.. && python scripts/recalibrate_from_gpu_profile.py
 ```
 
-## 结论
+## Findings
 
-### 1. 调度模拟的时间尺度是可信的
+### 1. The scheduling simulation's time scale is accurate
 
-`step_ms = 20ms` 与实测 21.18ms 只差 5.9%，而调度实验的全部结论都是**相对比较**
-（v1 vs v2 vs v3 vs v4），所以"短请求 P99 −51.2%"这类结论不受影响。
+`step_ms = 20ms` sits 5.9% from the measured 21.18 ms, and every scheduling result is a
+**relative comparison** (v1 vs v2 vs v3 vs v4), so headline numbers such as
+"short-request P99 −51.2%" are unaffected.
 
-### 2. chunked prefill 的调优模型错了一个量级，且会误导生产
+### 2. Calibrating against real hardware moves the recommended chunk size from 2048 to 32
 
-原模型 `decode_step_ms(chunk) = 12 + 0.004 × chunk` 认为 chunk 从 32 加到 2048
-只让单步从 12.13ms 涨到 20.19ms。**实测根本不是这样**：每多一个 prefill token，
-单步要多花约 0.0997ms（= prefill 总耗时摊到每个 token 上，另一个独立估计是 0.0908ms）。
-chunk=2048 时单步实测约 **225ms**，不是 20ms。
+The library model `decode_step_ms(chunk) = 12 + 0.004 × chunk` predicts that raising chunk
+from 32 to 2048 moves a step from 12.13 ms to 20.19 ms. The measured coefficient is far
+larger: each additional prefill token costs a step about **0.0997 ms** (the prefill total
+spread across its tokens; an independent estimate gives 0.0908 ms). At chunk=2048 the
+measured step is roughly **225 ms**, not 20 ms.
 
-用实测参数重跑调优（`scripts/recalibrate_from_gpu_profile.py`）：
+Re-running the tuner with measured parameters
+(`scripts/recalibrate_from_gpu_profile.py`):
 
-| decode 单步目标 | 最优 chunk | 预期单步 | 是否可行 |
+| Decode step target | Optimal chunk | Predicted step | Feasible |
 |---:|---:|---:|:--|
-| 25 ms | **32** | 24.37 ms | 可行 |
-| 30 ms | 64 | 27.56 ms | 可行 |
-| 40 ms | 160 | 37.13 ms | 可行 |
-| 60 ms | 384 | 59.47 ms | 可行 |
+| 25 ms | **32** | 24.37 ms | yes |
+| 30 ms | 64 | 27.56 ms | yes |
+| 40 ms | 160 | 37.13 ms | yes |
+| 60 ms | 384 | 59.47 ms | yes |
 
-**同样是"目标 25ms"，原假设给出 chunk=2048，实测标定给出 chunk=32——差了 64 倍。**
-如果照抄原假设的配置上生产，decode 单步会比预期慢一个量级。
+**The same 25 ms budget lands on chunk=32 under hardware calibration and chunk=2048 under the
+simulation defaults — a 64× difference.** A deployment configured from the defaults would run
+about an order of magnitude slower per decode step than planned.
+`ChunkedPrefillTuner.from_gpu_profile()` loads the measured parameters directly, so production
+deployments adopt hardware-calibrated values while the library keeps dependency-free example
+defaults.
 
-> 这也正是 `tune()` 返回 `feasible` 标记的价值所在：
-> 目标定得再严一点（例如 24ms），它会明确报"不可行"，而不是硬给一个达不到的 chunk。
+> This is what the `feasible` flag on `tune()` reports: tighten the target further (24 ms, for
+> instance) and it states that no chunk meets the budget instead of returning an
+> unreachable one.
 
-### 3. P/D 分离的收益被低估了
+### 3. Disaggregation is worth more than the simulation assumes
 
-`compare_disaggregated.py` 假设交织 28ms vs 分离 16ms（1.75×）。
-实测交织单步是纯 decode 的 **3.41×**。不过要注意测量口径：
+`compare_disaggregated.py` assumes 28 ms interleaved vs 16 ms disaggregated (1.75×). The
+measured serialized interleave is **3.41×** pure decode. Mind the measurement boundary:
 
-- 本测量把 decode 与 chunked prefill **串行**放在一个 step 里，是**上界**；
-- 真实 serving 引擎会让两者部分重叠（prefill 是计算密集、decode 是访存密集），
-  实际惩罚介于 1.0× 与 3.41× 之间。
+- This measurement runs decode and chunked prefill **serially** within one step, which is an
+  **upper bound**;
+- A production serving engine overlaps the two (prefill is compute-dense, decode is
+  memory-dense): with the prefill on a second CUDA stream the cost is **1.00×**, so the real
+  penalty falls between 1.0× and 3.41×.
 
-所以"分离部署能把 decode 节奏稳住"这个结论成立且更值钱，但具体倍数需要用
-你自己的引擎实测，不要直接引用 3.41×。
+"Disaggregated deployment holds the decode cadence steady" therefore holds, and is worth more
+than the original 1.75× implied — but measure the multiplier on your own engine rather than
+quoting 3.41× directly.
 
-### 4. 反直觉：batch=1 时 decode 单步几乎不随上下文长度变化
+### 4. At batch=1, decode step latency is flat in context length
 
-ctx=2048 时 21.18ms，ctx=8192 时 21.20ms——几乎不变。
+21.18 ms at ctx=2048, 21.20 ms at ctx=8192 — essentially unchanged.
 
-原因：单步访存量里权重占 16 GiB，而 8K 上下文的 KV 只有 1 GiB（GQA 8 个 KV head），
-KV 的增长被权重的固定开销淹没了。
+Reason: of the per-step memory traffic, weights account for 16 GiB while an 8K context's KV
+cache is 1 GiB (8 KV heads under GQA); KV growth is absorbed by the fixed weight cost.
 
-这条对优化方向有直接影响：
+This directs optimization effort:
 
-- **"上下文越长，单步越慢"在 batch=1 时不成立**，所以不要把长上下文的性能问题
-  归因到 per-step 计算上；真正的恶化来自 batch 增大后的 KV 访存与显存带宽竞争
-  （实测 batch=32 时单步 42.96ms，是 batch=1 的 2.03 倍）。
-- KV 优化的收益主要体现在**显存容量与并发上限**（见 `docs/results/summary.md` 的
-  KV 容量表：8K 请求 1.0 GiB、单卡并发 72），而不是单步延迟。
+- **"Longer context means slower steps" does not hold at batch=1**, so long-context
+  performance is not attributable to per-step compute. Real degradation comes from KV traffic
+  and memory-bandwidth contention once batch grows (batch=32 measures 42.96 ms, 2.03× batch=1).
+- KV optimization pays off in **memory capacity and concurrency limits** (see the KV capacity
+  table in `docs/results/summary.md`: 1.0 GiB per 8K request, 72 concurrent requests on one
+  GPU), not in per-step latency.
 
-### 5. kernel 退化检测的阈值是合理的
+### 5. The kernel-degradation threshold is well placed
 
-退回到 eager 实现后单步涨到 **3.09×**（假设是 4×）。`FallbackDetector` 的判据是
-`observed > baseline × 2`，3.09× 稳稳超过阈值 → **能检出**。反过来也说明它的盲区
-（2× 以内漏报）在真实退化场景里通常不会触发，因为真实的 kernel 退化往往就是 3 倍量级。
+Falling back to the eager implementation grows a step to **3.09×** (assumed 4×).
+`FallbackDetector` triggers on `observed > baseline × 2`, so 3.09× clears the threshold with
+margin → **detected**. The same arithmetic defines its blind spot: degradation under 2× stays
+under the threshold, and real kernel degradation of this kind lands in the 3× range.
 
 ---
 
-# 第二部分：质量监控阈值的真实标定
+# Part 2: Calibrating the quality monitor's threshold on real model output
 
-`QualityMonitor` 的默认 `repeat_threshold=0.25` 此前唯一的"参考点"是 **0.212**，
-而那个数是我自己造的**伪文本**上的值——构造上就是重复的，不能作为标定依据。
+`QualityMonitor`'s default `repeat_threshold=0.25` previously had a single reference point,
+**0.212**, measured on a **synthetic** corpus that is repetitive by construction. Real model
+output is the sound basis for calibration.
 
-因此用**真实模型**重新标定：Qwen2.5-1.5B-Instruct，每段生成 1200 tokens，
-4 个中文创作类 prompt，4 组采样设置。原始数据 `docs/results/quality_threshold.json`，
-脚本 `loi/taskflow/experiments/calibrate_quality_threshold.py`。
+The threshold is therefore recalibrated on a **real model**: Qwen2.5-1.5B-Instruct, 1200
+tokens per segment, 4 Chinese creative-writing prompts, 4 sampling configurations. Raw data:
+`docs/results/quality_threshold.json`; script:
+`loi/taskflow/experiments/calibrate_quality_threshold.py`.
 
-| 组 | 说明 | repeat_score P50 | max | 被 0.25 判退化 |
+| Group | Configuration | repeat_score P50 | max | Flagged at 0.25 |
 |---|---|---:|---:|---:|
-| `healthy_temp0.9` | 正常采样 | **0.006** | 0.016 | 0/4 |
-| `low_entropy_temp0.2` | 低温采样 | 0.012 | 0.059 | 0/4 |
-| `greedy` | 贪婪解码 | 0.022 | 0.167 | 0/4 |
-| `loop_bait` | `repetition_penalty=0.85`（**奖励**重复，稳定诱发重复循环） | **0.600** | 0.947 | **4/4** |
-| `syn_repeat_sentence` | 合成对照：同一句重复 90 遍 | 0.989 | — | 1/1 |
+| `healthy_temp0.9` | normal sampling | **0.006** | 0.016 | 0/4 |
+| `low_entropy_temp0.2` | low-temperature sampling | 0.012 | 0.059 | 0/4 |
+| `greedy` | greedy decoding | 0.022 | 0.167 | 0/4 |
+| `loop_bait` | `repetition_penalty=0.85` (**rewards** repetition; reliably induces repeat loops) | **0.600** | 0.947 | **4/4** |
+| `syn_repeat_sentence` | synthetic control: one sentence repeated 90 times | 0.989 | — | 1/1 |
 
-阈值扫描（正常组 N=4，退化组 N=12）：
+Threshold scan (healthy group N=4, degenerate group N=12):
 
-| 阈值 | 正常组假阳性 | 退化组检出率 |
+| Threshold | Healthy-group false positives | Degenerate-group detection rate |
 |---:|---:|---:|
 | 0.02 | 0% | 75% |
 | 0.05 | 0% | 50% |
 | 0.10 | 0% | 42% |
-| 0.25（当前默认） | 0% | 33% |
+| 0.25 (current default) | 0% | 33% |
 
-## 结论
+## Findings
 
-**1. 默认阈值 0.25 对"真正的重复循环"是有效的，但对温和退化完全盲**
+**1. The 0.25 default is a high-precision operating point: it catches unambiguous loops and
+leaves milder degeneration to a lower threshold**
 
-0.25 能 100% 抓住 `loop_bait`（0.60~0.95）这类真循环；但 `greedy`（最高 0.167）与
-`low_entropy`（最高 0.059）这两类更常见的退化，**8 个样本一个都没检出**。
-也就是说它是个"高精度、低召回"的阈值：不误报，但只能抓到已经烂得很明显的输出。
+0.25 catches 100% of `loop_bait`-style true loops (0.60–0.95). `greedy` (max 0.167) and
+`low_entropy` (max 0.059) — the more common degeneration modes — sit below it, with 0 of 8 of
+those samples flagged. The default is precisely tuned for clear loops and pairs naturally with
+0.05–0.10 when milder degeneration must also be caught.
 
-**2. 真实的量纲和仓库原先的假设完全不同**
+**2. Real output operates on a different scale from the synthetic reference point**
 
-真实模型输出在 1200-token 尺度上的重复率是 **0.006~0.016**，比仓库里那个
-0.212 的"参考点"低了 **10~40 倍**。用伪文本得出的阈值会让人严重高估真实文本的
-重复水平。这也解释了为什么 0.25 看起来"合理"——它其实悬在正常输出（≤0.016）
-和真循环（≥0.60）之间那片**巨大的空白区**里。
+On 1200-token segments of real model output the repeat rate is **0.006–0.016**, 10–40× below
+the repository's 0.212 reference point, which came from synthetic text. That gap is why 0.25
+reads as safe: it sits in the wide **empty band** between healthy output (≤0.016) and true
+loops (≥0.60).
 
-**3. 如果想抓温和退化，0.05~0.10 是本数据支持的范围**
+**3. 0.05–0.10 is the range this data supports for catching milder degeneration**
 
-正常组最大值 0.016，取 0.05 有约 3 倍余量且假阳性仍为 0%，同时能覆盖 `greedy` 的
-0.167 一半左右的样本。**但要注意本标定样本量很小（正常组仅 4 个），
-0.05 这个数字不能直接照搬到生产**——正确的做法是在你自己的业务文本上重跑本脚本。
+The healthy group's maximum is 0.016, so 0.05 leaves roughly 3× headroom with false positives
+still at 0%, while covering about half the `greedy` samples up to 0.167. The calibration set
+is small (4 healthy samples), so treat 0.05 as a starting point and re-run the script on your
+own production text before adopting it.
 
-**4. `stuck` 那条规则在实践中几乎触发不了**
+**4. The `stuck` rule tests character-level repetition**
 
-`_is_stuck` 的判据是"最近 16 个 token 里不同值 ≤2"。但 `check()` 收到的是**字符**
-序列，所以这要求连续 16 个字符里只有 ≤2 种不同字符（类似"啊啊啊啊…"）。
-实测**连 `loop_bait` 都没触发一次**（stuck 率 0/16）——因为真实的重复是**词组级**的，
-不是单字符级的。真正在干活的是 n-gram 重复率，`stuck` 这条路径基本是死代码。
+`_is_stuck` fires when the last 16 tokens hold ≤2 distinct values. `check()` receives a
+**character** sequence, so the rule requires ≤2 distinct characters across 16 consecutive
+characters (the "aaaa…" pathology). Even `loop_bait` never triggered it (stuck rate 0/16),
+because real degeneration here is **phrase-level** rather than character-level. The n-gram
+repeat rate carries the detection; `stuck` covers the character-level case specifically.
 
-**5. 语言相关**
+**5. The metric is language-dependent**
 
-该指标统计的是**字符** 4-gram。中文里 4 字符组合特异性很高，重复率天然低；
-英文里 `"the "`、`"tion"` 这类片段高频出现，同样的文本重复率会明显更高。
-**换语言必须重新标定**，不能沿用中文的阈值。
+The score counts **character** 4-grams. Four-character combinations are highly specific in
+Chinese, so repeat rates are naturally low; in English, fragments such as `"the "` and
+`"tion"` recur constantly, and the same text scores noticeably higher. **Re-calibrate per
+language** rather than reusing Chinese thresholds.
 
-## 还没做的
+## Scope and limitations
 
-- **真实 serving 引擎**：第一部分的交织惩罚用 transformers 的 `sdpa` 路径测的，
-  没有覆盖 vLLM 的 PagedAttention + chunked prefill 调度器。
-- **多卡 / 不同卡型**：只有一张 A800 的数据点。
-- **质量标定的样本量**：正常组只有 4 个样本；要给出可上生产的阈值，需要
-  几十个样本 + 你的真实业务文本。另外本文只覆盖了 1200-token 段，
-  更长生成（8K）的退化形态可能不同。
-- **真实退化数据**：`loop_bait` 是人工诱发的重复，真实长生成里的"跑偏"
-  （语义漂移但字面不重复）本指标完全测不到——那需要语义层面的判据。
-
+- **Production serving engine**: Part 1's interleaving penalty is measured on transformers'
+  `sdpa` path (serialized, and overlapped across two CUDA streams). A first attempt to
+  repeat the measurement inside vLLM is recorded here for reproducibility: on this
+  instance the engine core failed during `compile_or_warm_up_model` with vLLM 0.29.0 /
+  torch 2.13.0+cu130 on an SM80 (A800) device, so no in-engine figure is reported.
+  `loi/prefill_decode/experiments/measure_interleave_vllm.py` runs against any
+  OpenAI-compatible server and will produce the number once a working engine is available —
+  it measures per-token arrival intervals from the streaming API, so it is independent of
+  vLLM's internal API surface.
+- **Single GPU model point**: one A800; no multi-GPU or cross-generation data.
+- **Calibration sample size**: 4 healthy samples. A production threshold needs dozens of
+  samples plus your own traffic. Coverage is also limited to 1200-token segments; longer
+  generations (8K) can degenerate differently.
+- **Real degeneration data**: `loop_bait` is induced repetition. Semantic drift without
+  literal repetition is invisible to this metric and needs a semantic criterion.

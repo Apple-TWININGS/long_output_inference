@@ -75,18 +75,18 @@ def scenario_burst(verbose: bool = True) -> dict:
                      s["kv_peak_blocks"], s["preemptions"]])
 
     if verbose:
-        print(f"[A] 长尾阻塞场景：{A_N_LONG} 个 {8192}-out 长请求 + {A_N_SHORT} 个短请求"
-              f"(256/512/1024/2048) 同时到达；batch={BATCH_SIZE}, KV={KV_BLOCKS} blocks")
+        print(f"[A] tail-blocking (burst) scenario: {A_N_LONG} long requests ({8192} out) + "
+              f"{A_N_SHORT} short requests (256/512/1024/2048) arrive together; batch={BATCH_SIZE}, KV={KV_BLOCKS} blocks")
         print(_ru.table(
-            ["调度策略", "短P50", "短P99", "长P50", "长P99", "完成", "makespan", "KV峰值", "抢占"],
+            ["Policy", "Short P50", "Short P99", "Long P50", "Long P99", "Completed", "makespan", "KV peak", "Preemptions"],
             rows))
         base = results[0]
         print()
         for r in results[1:]:
             d = (r["short_P99_ms"] / base["short_P99_ms"] - 1) * 100
             dl = (r["long_P99_ms"] / base["long_P99_ms"] - 1) * 100
-            print(f"  相对 v1：{r['name']:20s} 短P99 {d:+6.1f}%   长P99 {dl:+6.1f}%")
-        print("  （单位 ms，模拟时间；1 step = 20ms）")
+            print(f"  vs v1: {r['name']:20s} Short P99 {d:+6.1f}%   Long P99 {dl:+6.1f}%")
+        print("  (units: ms, simulated time; 1 step = 20ms)")
 
     return {"scenario": "burst_long_tail",
             "params": {"batch_size": BATCH_SIZE, "kv_blocks": KV_BLOCKS,
@@ -102,27 +102,30 @@ def scenario_sustained(verbose: bool = True) -> dict:
         res = run_sim(_build(cls), reqs, arrivals, max_steps=B_MAX_STEPS, name=name)
         s = res.summary()
         long_done = s["long_P99_ms"] if s["long_n"] == B_N_LONG else None
-        capped = "未跑完" if s["completed"] < s["submitted"] else f"{s['makespan_s']:.0f}"
+        capped = "incomplete" if s["completed"] < s["submitted"] else f"{s['makespan_s']:.0f}"
         results.append(s)
         rows.append([name, f"{s['completed']}/{s['submitted']}",
                      f"{s['long_n']}/{B_N_LONG}",
-                     f"{long_done:.0f}" if long_done else "未完成",
+                     f"{long_done:.0f}" if long_done else "not completed",
                      f"{s['short_P50_ms']:.0f}", f"{s['short_P99_ms']:.0f}",
                      capped, s["preemptions"]])
 
     if verbose:
-        print(f"\n[B] 持续短请求压力：{B_N_LONG} 个长请求(8192) + {B_N_SHORT} 个短请求"
-              f"（开头 {6} 个与长请求同时到达占满 batch，之后每 {B_GAP} 步来一个）；"
-              f"上限 {B_MAX_STEPS} 步")
+        print(f"\n[B] sustained short-request pressure: {B_N_LONG} long requests (8192) + "
+              f"{B_N_SHORT} short requests (the first {6} arrive together with the long ones and "
+              f"fill the batch, then one every {B_GAP} steps); cap {B_MAX_STEPS} steps")
         print(_ru.table(
-            ["调度策略", "完成/总数", "长请求完成", "长请求P99", "短P50", "短P99",
-             "makespan", "抢占"], rows,
+            ["Policy", "Completed/Total", "Long completed", "Long P99", "Short P50",
+             "Short P99", "makespan", "Preemptions"], rows,
             aligns=["left", "right", "right", "right", "right", "right", "right", "right"]))
         starved = [r["name"] for r in results if r["long_n"] < B_N_LONG]
         if starved:
-            print(f"  ⚠ 长请求被饿死（未完成）: {', '.join(starved)}")
+            # ASCII only: U+26A0 is not encodable on a GBK Windows console and would
+            # crash the script before it prints anything else.
+            print(f"  WARNING: long requests starved (not completed): "
+                  f"{', '.join(starved)}")
         else:
-            print("  所有策略都完成了长请求（无人被饿死）")
+            print("  all policies completed their long requests (nothing starved)")
 
     return {"scenario": "sustained_short_pressure",
             "params": {"batch_size": BATCH_SIZE, "kv_blocks": KV_BLOCKS,

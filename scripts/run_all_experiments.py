@@ -33,17 +33,17 @@ if _ROOT not in sys.path:
 RESULT_PATH = os.path.join(_ROOT, "docs", "results", "experiment_results.json")
 
 EXPERIMENTS = [
-    ("01 调度尾延迟 / 防饿死",
+    ("01 Scheduling — tail latency / starvation",
      "loi.scheduler.benchmarks.benchmark_tail_latency"),
-    ("02 chunked prefill chunk size 调优",
+    ("02 Chunked prefill — chunk-size tuning",
      "loi.prefill_decode.experiments.tune_chunk_size"),
-    ("02 prefill/decode 分离 vs 交织",
+    ("02 Prefill/decode — disaggregated vs colocated",
      "loi.prefill_decode.experiments.compare_disaggregated"),
-    ("03 kernel 选择与退化检测",
+    ("03 Kernel selection and degradation detection",
      "loi.kernel.experiments.kernel_degradation_scan"),
-    ("05 KV 容量与三级缓存",
+    ("05 KV capacity and the three-tier cache",
      "loi.kv.experiments.kv_capacity_scan"),
-    ("06 端到端小说生成 pipeline",
+    ("06 End-to-end novel-generation pipeline",
      "loi.integration.end_to_end_novel_generation"),
 ]
 
@@ -65,9 +65,12 @@ def _jsonable(obj):
 
 
 def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(description="跑完所有长输出推理实验")
-    parser.add_argument("--quiet", action="store_true", help="不打印实验明细")
-    parser.add_argument("--out", default=RESULT_PATH, help="结果 JSON 输出路径")
+    parser = argparse.ArgumentParser(
+        description="Run every long-output inference experiment")
+    parser.add_argument("--quiet", action="store_true",
+                        help="do not print per-experiment detail")
+    parser.add_argument("--out", default=RESULT_PATH,
+                        help="path of the results JSON to write")
     args = parser.parse_args(argv)
 
     verbose = not args.quiet
@@ -99,22 +102,22 @@ def main(argv=None) -> int:
     }
 
     os.makedirs(os.path.dirname(args.out), exist_ok=True)
-    # newline="\n"：Windows 上 Python 文本模式会把 \n 转成 CRLF，
-    # 导致工作区文件与仓库内（.gitattributes 规定 LF）字节不一致。
+    # newline="\n" keeps the working tree byte-identical to the repository
+    # (.gitattributes mandates LF); Python's text mode writes CRLF on Windows.
     with open(args.out, "w", encoding="utf-8", newline="\n") as f:
         json.dump(report, f, ensure_ascii=False, indent=2)
 
     print(f"\n{'=' * 78}")
-    print(f"共 {len(EXPERIMENTS)} 个实验，失败 {len(failures)} 个，"
-          f"耗时 {report['wall_time_s']}s")
-    # Windows 上输出路径可能在不同盘符，relpath 会抛 ValueError
+    print(f"{len(EXPERIMENTS)} experiments, {len(failures)} failed, "
+          f"{report['wall_time_s']}s")
+    # On Windows the output path may live on a different drive; relpath raises there.
     try:
         shown = os.path.relpath(args.out, _ROOT)
     except ValueError:
         shown = args.out
-    print(f"结果已写入: {shown}")
+    print(f"results written to: {shown}")
     for f_ in failures:
-        print(f"  ✗ {f_['module']}: {f_['error']}")
+        print(f"  x {f_['module']}: {f_['error']}")
     return 1 if failures else 0
 
 

@@ -99,8 +99,8 @@ def collect(verbose: bool = True) -> dict:
     b = simulate("disaggregated")
 
     if verbose:
-        print(f"负载 {INPUT_LEN} in / {OUTPUT_LEN} out；decode 单步预算 "
-              f"{DECODE_BUDGET_MS}ms（分布为模型假设，可用真实 profile 替换）")
+        print(f"load {INPUT_LEN} in / {OUTPUT_LEN} out; decode step budget "
+              f"{DECODE_BUDGET_MS}ms (distribution is a model assumption, replaceable with a real profile)")
         rows = []
         for r in (a, b):
             rows.append([r["mode"], f"{r['decode_p50_ms']:.1f}", f"{r['decode_p95_ms']:.1f}",
@@ -108,16 +108,16 @@ def collect(verbose: bool = True) -> dict:
                          f"{r['decode_total_s']:.1f}", f"{r['e2e_s']:.1f}",
                          f"{r['steps_over_budget_ratio']:.1%}"])
         print(_ru.table(
-            ["部署方式", "decode P50", "decode P95", "decode P99", "标准差",
-             "decode 总耗时(s)", "端到端(s)", f"超{DECODE_BUDGET_MS:.0f}ms占比"], rows))
+            ["Deployment", "decode P50", "decode P95", "decode P99", "Std dev",
+             "decode total(s)", "end-to-end(s)", f"over {DECODE_BUDGET_MS:.0f}ms share"], rows))
         print()
-        print(f"  A 交织   : {a['desc']}")
-        print(f"  B 分离   : {b['desc']}")
-        print(f"  decode 总耗时下降 {(1 - b['decode_total_ms'] / a['decode_total_ms']) * 100:.1f}%；"
-              f"decode 占比 {a['decode_ratio']:.1%}（prefill 仅 {a['prefill_ratio']:.1%}）"
-              f"→ 优化重心在 decode，见 docs/problem_statement/typical_load_profile.md")
+        print(f"  A interleaved : {a['desc']}")
+        print(f"  B disaggregated: {b['desc']}")
+        print(f"  decode total time down {(1 - b['decode_total_ms'] / a['decode_total_ms']) * 100:.1f}%; "
+              f"decode share {a['decode_ratio']:.1%} (prefill only {a['prefill_ratio']:.1%})"
+              f"→ the optimization focus is decode, see docs/problem_statement/typical_load_profile.md")
 
-    assert b["decode_p99_ms"] < a["decode_p99_ms"], "分离应让 decode 更稳定"
+    assert b["decode_p99_ms"] < a["decode_p99_ms"], "disaggregation should make decode more stable"
     return {"experiment": "prefill_decode_disaggregation",
             "params": {"input_len": INPUT_LEN, "output_len": OUTPUT_LEN,
                        "decode_budget_ms": DECODE_BUDGET_MS, "seed": SEED,

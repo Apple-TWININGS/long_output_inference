@@ -44,9 +44,9 @@ def collect(verbose: bool = True) -> dict:
     rows_a, out_a = [], []
     for seq in SEQ_LENS:
         rec, choice = ki.recommend(seq), sel.select(seq)
-        assert rec == choice.name, f"seq={seq} 两个组件推荐不一致"
+        assert rec == choice.name, f"seq={seq} the two components recommend differently"
         rows_a.append([str(seq), rec, f"{choice.supports_varlen}",
-                       "超过 varlen 阈值" if seq > VARLEN_THRESHOLD else "标准 flash"])
+                       "above varlen threshold" if seq > VARLEN_THRESHOLD else "standard flash"])
         out_a.append({"seq_len": seq, "recommended": rec,
                       "supports_varlen": choice.supports_varlen})
 
@@ -58,24 +58,24 @@ def collect(verbose: bool = True) -> dict:
         checks = {f"×{f:.1f}": fd.check(seq, baseline * f) is not None
                   for f in (1.5, 2.0, 4.0)}
         rows_b.append([str(seq), f"{baseline:.1f}", f"{threshold:.1f}",
-                       "检出" if checks["×1.5"] else "漏报",
-                       "临界" if checks["×2.0"] else "漏报",
-                       "检出" if checks["×4.0"] else "漏报"])
+                       "detected" if checks["×1.5"] else "missed",
+                       "at threshold" if checks["×2.0"] else "missed",
+                       "detected" if checks["×4.0"] else "missed"])
         out_b.append({"seq_len": seq, "baseline_ms": round(baseline, 2),
                       "alert_threshold_ms": round(threshold, 2),
                       "detected": {k: v for k, v in checks.items()}})
 
     if verbose:
-        print("=== A. 长上下文 kernel 选择（varlen 阈值 %d）===" % VARLEN_THRESHOLD)
-        print(_ru.table(["seq_len", "推荐 kernel", "支持 varlen", "依据"], rows_a))
-        print(f"\n=== B. 退化检测灵敏度（基线 {BASELINE_MS_AT_4K}ms@4K，"
-              f"报警倍率 ×{fd.ratio:.0f}）===")
+        print("=== A. Long-context kernel selection (varlen threshold %d) ===" % VARLEN_THRESHOLD)
+        print(_ru.table(["seq_len", "recommended kernel", "supports varlen", "basis"], rows_a))
+        print(f"\n=== B. Degradation detection sensitivity (baseline {BASELINE_MS_AT_4K}ms@4K, "
+              f"alert ratio ×{fd.ratio:.0f}) ===")
         print(_ru.table(
-            ["seq_len", "基线ms", "报警阈值ms", "退化×1.5", "退化×2.0", "退化×4.0"],
+            ["seq_len", "baseline ms", "alert threshold ms", "degrade×1.5", "degrade×2.0", "degrade×4.0"],
             rows_b))
-        print(f"\n结论：检测窗口是 ({fd.ratio:.0f}× 基线, ∞)。"
-              f"退化 {fd.ratio:.0f} 倍以内一律漏报 —— 想更灵敏就得下调 ratio_threshold，"
-              f"代价是正常抖动也会报警。")
+        print(f"\nConclusion: the detection window is ({fd.ratio:.0f}× baseline, ∞). "
+              f"Degradation within {fd.ratio:.0f}× is always missed — for more sensitivity, "
+              f"lower ratio_threshold, at the cost of alerting on normal jitter.")
 
     return {
         "experiment": "kernel_degradation_scan",

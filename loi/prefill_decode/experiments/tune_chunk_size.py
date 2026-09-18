@@ -52,19 +52,19 @@ def collect(verbose: bool = True, calibrated: bool = False) -> dict:
     res = tuner.tune()
 
     if verbose:
-        tag = "实测标定" if calibrated else "示例参数"
-        print(f"[{tag}] decode_step_ms(chunk) = {base_decode:.2f} + {k:.5f} * chunk，"
-              f"目标 ≤ {tuner.target}ms")
+        tag = "measured calibration" if calibrated else "example parameters"
+        print(f"[{tag}] decode_step_ms(chunk) = {base_decode:.2f} + {k:.5f} * chunk, "
+              f"target ≤ {tuner.target}ms")
         if calib:
-            print(f"  参数来源: {calib['source']}（{calib['gpu']}）")
-            print(f"  实测: base={calib['measured_base_decode_ms']}ms, "
+            print(f"  parameter source: {calib['source']} ({calib['gpu']})")
+            print(f"  measured: base={calib['measured_base_decode_ms']}ms, "
                   f"k={calib['measured_k_ms_per_token']}ms/token, "
-                  f"交织/纯decode={calib['interleave_ratio']}×")
+                  f"interleaved/pure-decode={calib['interleave_ratio']}×")
         print(_ru.table(["chunk", "decode_step_ms", "prefill_overhead",
-                         "prefill_total_ms", "满足目标"], rows))
-        print(f"\n[最优] chunk_size={res.chunk_size}, "
-              f"预期 decode_step={res.expected_decode_step_ms}ms, "
-              f"prefill 开销 ×{res.prefill_overhead_ratio}, feasible={res.feasible}")
+                         "prefill_total_ms", "Meets target"], rows))
+        print(f"\n[Best] chunk_size={res.chunk_size}, "
+              f"expected decode_step={res.expected_decode_step_ms}ms, "
+              f"prefill overhead ×{res.prefill_overhead_ratio}, feasible={res.feasible}")
 
     return {
         "experiment": "chunk_size_tuning",
@@ -96,6 +96,6 @@ if __name__ == "__main__":
 
     ap = argparse.ArgumentParser()
     ap.add_argument("--calibrated", action="store_true",
-                    help="用 docs/results/gpu_profile.json 的实测参数")
+                    help="use measured parameters from docs/results/gpu_profile.json")
     a = ap.parse_args()
     collect(verbose=True, calibrated=a.calibrated)

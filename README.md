@@ -16,6 +16,45 @@ CI, and parameters calibrated against real hardware.
 
 ---
 
+## Highlights
+
+- **51.2% lower short-request P99** with long-output-aware scheduling — measured across
+  four policies (FCFS 209.9 s → 102.4 s) on a burst workload where four 8K-output
+  requests would otherwise monopolize the batch.
+- **42.9% lower decode time with prefill/decode disaggregation**, and P99 down 55.7%,
+  on the 2048-in / 8192-out workload.
+- **Four selectable scheduler policies** that span the real design space — from
+  "minimize short-request tail latency" (v2) to "guarantee bounded long-request wait
+  time" (v3) to "rebalance at runtime" (v4). The repo ships the whole curve, with each
+  policy's cost measured on the same workload.
+- **An analytic KV model**, not a rule of thumb: `bytes_per_token = 2·L·H_kv·d·dtype`.
+  An 8K request on an 8B GQA model is 1.0 GiB, so one 80 GB GPU serves **72 concurrent**
+  requests — and 32 concurrent 8K requests need 32 GiB of KV, which is why the
+  three-tier cache exists.
+- **Calibrated on real hardware** (A800 80 GB): decode step **21.18 ms**, prefill(2048)
+  **186.0 ms**, and the chunk-prefill coefficient measured at **0.0997 ms/token**.
+  `ChunkedPrefillTuner.from_gpu_profile()` loads measured parameters directly.
+- **Quality thresholds calibrated on real model output**, with a companion script that
+  re-calibrates against your own model and corpus.
+- **Engineered for reproducibility**: 41 regression tests, deterministic simulation
+  (fixed seeds, virtual clock), a CI guard that fails the build if the numbers in the
+  docs stop matching what the code produces, and a pip-installable package whose core
+  has **zero third-party dependencies**.
+
+### Two findings worth the read
+
+**Decode/prefill overlap is close to free — if you give it a stream.** Serializing a
+512-token chunk prefill into the decode step costs **3.41×**; running it on an
+independent CUDA stream costs **1.00×**. The gap between those bounds is exactly the
+value that disaggregated prefill/decode is designed to capture.
+
+**Decode step latency is flat in context length.** 21.18 ms at 2K context vs 21.20 ms at
+8K — at batch 1, 16 GiB of weights dominate memory traffic, so 1 GiB of KV is noise. KV
+optimization therefore buys *concurrency and capacity*, not per-step latency. Only once
+batching starts does KV matter: batch 32 costs 2.03× a single request.
+
+---
+
 ## The problem in one table
 
 A single 8192-token request occupies a batch slot for ~8200 decode steps. While it
@@ -307,7 +346,7 @@ documentation being regenerated — or vice versa:
 
 ```bash
 python scripts/check_results_drift.py
-[drift] ✓ documentation matches this run (volatile fields excluded)
+[drift] OK: documented numbers match this run (volatile fields excluded)
 ```
 
 **Deterministic simulation.** Scheduling experiments run on a virtual clock with fixed

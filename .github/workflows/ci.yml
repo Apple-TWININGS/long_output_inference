@@ -68,14 +68,20 @@ jobs:
         # 有人改了模型参数却忘了更新文档（或反之）时，这一步会失败。
         run: python scripts/check_results_drift.py
 
-      - name: 确认结果文件已提交（工作区无未跟踪改动）
+      - name: 确认渲染结果已提交
+        # 只检查 summary.md：它完全由实验数值决定，逐字节可复现。
+        # 不要检查 experiment_results.json——它带 generated_at / wall_time_s 等
+        # 每次运行都变的元数据，检查它必然失败。
+        # JSON 里的**数值**是否与代码一致，由上面的 check_results_drift.py 负责
+        #（它会剔除易变字段后逐值比较）。
         run: |
-          if [ -n "$(git status --porcelain docs/results)" ]; then
-            echo "::error::docs/results 有未提交的改动，请提交实验结果"
-            git status --porcelain docs/results
-            git --no-pager diff --stat docs/results
+          if [ -n "$(git status --porcelain docs/results/summary.md)" ]; then
+            echo "::error::docs/results/summary.md 有未提交的改动，请提交渲染结果"
+            git --no-pager diff --stat docs/results/summary.md
+            git --no-pager diff docs/results/summary.md | head -40
             exit 1
           fi
+          echo "OK：渲染结果与提交内容一致"
 
   bash-scripts:
     name: bash 脚本可执行性（Linux）

@@ -1,58 +1,65 @@
-# 故障排查 Flow
+# Troubleshooting Flow
 
-先跑一次全量实验，拿到基线数字（所有下面的阈值都以它为准）：
+Start by running the full experiment suite once to establish the baseline numbers — every
+threshold below is relative to it:
 
 ```bash
 python scripts/run_all_experiments.py && python scripts/render_results_md.py
-python -m pytest        # 39 个回归用例，确认环境与基线一致
+python -m pytest        # 39 regression tests, confirming the environment matches the baseline
 ```
 
-## 常见症状与处置
+## Common Symptoms and Actions
 
-### A. 尾延迟（P99）突然升高
-1. 跑 `python -m loi.scheduler.benchmarks.benchmark_tail_latency` 对比 v1~v4
-2. 若 v2/v4 明显优于 v1（实测短 P99 209.9s → 102.4s）→ 启用长输出感知调度
-3. 检查是否有 8K 长请求独占 batch → `python -m loi.scheduler.tests.test_long_tail`
-4. **同时看长请求 P99**：v2 会让长请求 P99 从 163.8s 涨到 250.9s。
-   若长请求有 SLA，直接上 v3（老化 + 强制准入）。
+### A. Tail latency (P99) rises sharply
+1. Run `python -m loi.scheduler.benchmarks.benchmark_tail_latency` to compare v1–v4
+2. If v2/v4 clearly beat v1 (measured: short-request P99 209.9s → 102.4s) → enable
+   long-output-aware scheduling
+3. Check whether 8K requests are monopolizing a batch → `python -m loi.scheduler.tests.test_long_tail`
+4. **Check long-request P99 as well**: v2 raises long-request P99 from 163.8s to 250.9s.
+   If long requests carry an SLA, go straight to v3 (aging + forced admission).
 
-### B. decode 单步延迟抖动
-1. 跑 `python -m loi.prefill_decode.experiments.compare_disaggregated`
-   实测：交织模式 64.9% 的步超过 25ms 预算，分离后 0%
-2. 调优 chunk size：`python -m loi.prefill_decode.experiments.tune_chunk_size`
-   —— 注意 `feasible=False` 表示"连最小 chunk 都达不到目标"，此时应放宽目标或改架构，
-   不要照抄一个达不到目标的 chunk 值
-3. 考虑 prefill/decode 分离部署（`06/run_with_trt_llm.py`）
+### B. Jitter in per-step decode latency
+1. Run `python -m loi.prefill_decode.experiments.compare_disaggregated`
+   Measured: 64.9% of steps exceed the 25ms budget when interleaved, 0% after disaggregation
+2. Tune the chunk size: `python -m loi.prefill_decode.experiments.tune_chunk_size`
+   — note that `feasible=False` means even the smallest chunk misses the target. In that case,
+   relax the target or change the architecture rather than adopting a chunk size that cannot
+   meet it.
+3. Consider a disaggregated prefill/decode deployment (`06/run_with_trt_llm.py`)
 
-### C. 长序列吞吐骤降（疑似 kernel 退化）
-1. 跑 `python -m loi.kernel.experiments.kernel_degradation_scan`
-2. 检查 `kernel_inspector.detect()` 报告的后端
-3. 必要时 `fixes/force_flash_attn_patch.apply(force_varlen=True)`
-4. **已知盲区**：退化检测的判据是 `observed > baseline × ratio`（默认 ratio=2），
-   所以 **2 倍以内的退化一律漏报**。要更灵敏就下调 `ratio_threshold`，
-   代价是正常抖动也会报警。
+### C. Throughput collapses on long sequences (suspected kernel degradation)
+1. Run `python -m loi.kernel.experiments.kernel_degradation_scan`
+2. Check the backend reported by `kernel_inspector.detect()`
+3. If needed, `fixes/force_flash_attn_patch.apply(force_varlen=True)`
+4. **Known limitation**: degradation detection fires on `observed > baseline × ratio`
+   (default ratio=2), so **degradation within 2x is not reported**. Lower `ratio_threshold`
+   for more sensitivity, at the cost of alerts triggered by ordinary jitter.
 
-### D. 生成后半段重复/跑偏
-1. 启用 `loi/taskflow/quality_monitor.py`
-   （判据：4-gram 重复率 ≥ 0.25 或连续 16 token 内 ≤2 个不同值）
-2. 退化时提前截断 + 触发重新生成（checkpoint 续写）
-3. 自检：正常文本的 repeat_score 参考值 **0.212**（端到端 pipeline 实测）；
-   若你的业务文本平时就在 0.25 附近，说明阈值需要按业务重新标定
-   （`python -m loi.taskflow.tests.test_task_flow`）
+### D. Repetition or drift in the second half of a generation
+1. Enable `loi/taskflow/quality_monitor.py`
+   (criteria: 4-gram repeat rate ≥ 0.25, or ≤2 distinct values within 16 consecutive tokens)
+2. On degradation, truncate the generation early and trigger a regeneration
+   (checkpoint continuation)
+3. Sanity check: the reference repeat_score for normal text is **0.212** (measured on the
+   end-to-end pipeline). If your workload's text normally sits near 0.25, recalibrate the
+   threshold against that workload
+   (`python -m loi.taskflow.tests.test_task_flow`)
 
-### E. 显存吃紧 / OOM
-1. 先算清楚该有多少：`python -m loi.kv.experiments.kv_capacity_scan`
-   （实测：llama3-8b 8K 请求 = 1.0 GiB，32 并发 = 32 GiB）
-2. 设 `loi/kv/budget_enforcer.py` 预算水位线（≥85% 触发 swap，≥100% 触发 abort）
-3. 启用 `hierarchical_cache.py` GPU→CPU→磁盘三级缓存
-   （实测：GPU 承担 97.8% 命中，74 个 block 换出到 CPU，0 miss）
-4. 定期 `block_recycling.defrag()` 减少碎片
-   —— 它返回 `{旧 bid: 新 bid}` 映射，**调用方必须按它更新自己的块表**
+### E. Memory pressure / OOM
+1. Size the requirement first: `python -m loi.kv.experiments.kv_capacity_scan`
+   (measured: llama3-8b with an 8K request = 1.0 GiB, 32 concurrent requests = 32 GiB)
+2. Set the budget watermarks in `loi/kv/budget_enforcer.py` (≥85% triggers swap,
+   ≥100% triggers abort)
+3. Enable the GPU→CPU→disk three-tier cache in `hierarchical_cache.py`
+   (measured: GPU serves 97.8% of hits, 74 blocks swapped out to CPU, 0 misses)
+4. Run `block_recycling.defrag()` periodically to reduce fragmentation — it returns an
+   `{old bid: new bid}` mapping, and **callers must update their own block tables accordingly**
 
-### F. 请求"跑着跑着不见了"（无结果、也没报错）
-历史缺陷：调度器在 KV 准入失败时会把该请求从等待队列弹出丢弃。
-现在 `has_work` 覆盖 waiting/running/low_priority，驱动循环不会提前收工，
-且未完成请求会被如实统计进 `unfinished`。回归用例：
+### F. Requests that "vanish mid-flight" (no result, no error)
+A request dropped from the waiting queue on KV admission failure is visible to neither the
+result path nor the error path. The scheduler's `has_work` covers waiting/running/low_priority,
+so the driver loop does not exit early, and every incomplete request is counted in
+`unfinished`. Regression test:
 
 ```bash
 python -m loi.scheduler.tests.test_no_request_loss

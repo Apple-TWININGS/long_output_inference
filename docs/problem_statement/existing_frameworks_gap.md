@@ -1,41 +1,44 @@
-# 现有框架的缺口
+# Where Existing Frameworks Fall Short
 
 ## vLLM
 
-- ✅ PagedAttention、高效的 KV 显存管理、Continuous Batching
-- ⚠️ 默认调度是 FCFS + 短请求优先的变体，**没有"预估剩余输出长度"的概念**
-- ⚠️ chunked prefill 支持但 chunk size 需手动调，缺乏针对长 decode 场景的自动调优
-- ⚠️ prefill/decode 默认在同一进程内交织，长输出时 prefill 会抖动 decode 节奏
+- ✅ PagedAttention, efficient KV memory management, continuous batching
+- ⚠️ The default scheduler is FCFS plus short-request-priority variants; it has **no notion of estimated remaining output length**
+- ⚠️ Chunked prefill is supported but the chunk size has to be tuned by hand, with no automatic tuning aimed at long-decode workloads
+- ⚠️ Prefill and decode interleave in the same process by default, so prefill jitters decode pacing when outputs are long
 
 ## SGLang
 
-- ✅ RadixAttention 前缀复用、高效调度
-- ⚠️ 同样以吞吐为主要优化目标，对**尾延迟 / 长尾阻塞**的专门策略有限
-- ⚠️ disaggregated prefill/decode 需自行部署分离，缺少开箱即用的长输出调优
+- ✅ RadixAttention prefix reuse, efficient scheduling
+- ⚠️ Also optimized primarily for throughput; dedicated strategies for **tail latency / long-tail blocking** are limited
+- ⚠️ Disaggregated prefill/decode has to be deployed by hand, with no out-of-the-box tuning for long outputs
 
 ## TensorRT-LLM
 
-- ✅ 高性能 kernel、支持 inflight batching
-- ⚠️ 配置复杂，长输出场景的 KV 策略、chunked prefill 参数需要大量手工调优
-- ⚠️ 对"任务流"层面（大纲-续写、断点续写）无原生支持
+- ✅ High-performance kernels, inflight batching support
+- ⚠️ Complex configuration: the KV strategy and chunked-prefill parameters for long-output workloads require extensive manual tuning
+- ⚠️ No native support at the **task-flow** level (outline → continuation, resumable continuation)
 
-## 共同缺口（本仓库要补的）
+## Shared gaps (what this repo fills)
 
-| 缺口 | 本仓库的实现 | 实测证据 |
+| Gap | Implementation in this repo | Measured evidence |
 |---|---|---|
-| 1. **长输出感知调度**：预估剩余长度、按 KV 占用成本排序、动态重组 batch | `loi/scheduler/`（v2 排序 + v3 老化 + v4 动态降级） | 短请求 P99 **209.9s → 102.4s（−51.2%）**；但长请求 P99 +53.1% |
-| 2. **Prefill/Decode 解耦**：让 prefill 作为后台任务，不破坏 decode 的稳定节奏 | `loi/prefill_decode/`（chunk 自动调优 + 分离部署对比） | decode 总耗时 **−42.9%**，超单步预算的步 **64.9% → 0%** |
-| 3. **KV 生命周期管理**：GPU→CPU→磁盘三级、分页回收、按请求预算水位线 | `loi/kv/`（三级缓存 + 水位线 + swap/DSA 驱逐 + KV 占用公式） | 三级缓存 GPU 命中 97.8%；32 并发 8K = **32 GiB** KV |
-| 4. **长任务流管理**：把一次 8K 生成拆成"大纲 + 分段续写 + 质量监控" | `loi/taskflow/`（大纲、断点续写、长度预测、质量监控） | 端到端 7534 tokens / 5 个 checkpoint / 正常文本 repeat_score 0.212 |
-| 5. **长上下文 kernel 兜底**：避免长序列退回 naive attention | `loi/kernel/`（阈值统一为 4096 + 退化检测） | `seq_len > 4096 → flash_attn_varlen`；检测盲区：2× 以内退化漏报 |
+| 1. **Long-output-aware scheduling**: estimate remaining length, order by KV footprint cost, dynamically regroup batches | `loi/scheduler/` (v2 ordering + v3 aging + v4 dynamic degradation) | short-request P99 **209.9s → 102.4s (−51.2%)**; long-request P99 +53.1% |
+| 2. **Prefill/decode decoupling**: run prefill as a background task so it does not disturb steady decode pacing | `loi/prefill_decode/` (automatic chunk tuning + disaggregated deployment comparison) | total decode time **−42.9%**, steps over the per-step budget **64.9% → 0%** |
+| 3. **KV lifecycle management**: GPU→CPU→disk three tiers, paged reclamation, per-request budget watermarks | `loi/kv/` (three-tier cache + watermarks + swap/DSA eviction + KV footprint formula) | 97.8% GPU hit rate in the three-tier cache; 32 concurrent 8K = **32 GiB** of KV |
+| 4. **Long task-flow management**: split one 8K generation into "outline + segmented continuation + quality monitoring" | `loi/taskflow/` (outline, resumable continuation, length prediction, quality monitoring) | end-to-end 7534 tokens / 5 checkpoints / repeat_score 0.212 on normal text |
+| 5. **Long-context kernel fallback**: keep long sequences from dropping back to naive attention | `loi/kernel/` (threshold unified to 4096 + degradation detection) | `seq_len > 4096 → flash_attn_varlen`; detection blind spot: degradation within 2× goes unreported |
 
-这些不是算法论文贡献，而是**工程层面对长输出场景的必要适配**。
+These are not algorithmic research contributions but **the engineering adaptations that
+long-output workloads require**.
 
-需要强调的是：**这五件事互相冲突**。压短请求尾延迟就牺牲长请求（v2），
-防饿死又把短请求尾延迟拉回来（v3），省 KV 就增加换入换出。
-所以本仓库给出的是**一组可测量的取舍点**，而不是一个"最优配置"：
+It is worth stressing that **these five concerns pull against one another**. Tightening
+short-request tail latency costs long requests (v2); preventing starvation pulls
+short-request tail latency back up (v3); saving KV means more swapping in and out.
+So what this repo offers is **a set of measurable trade-off points**, not a single
+"optimal configuration":
 
 ```bash
 python scripts/run_all_experiments.py && python scripts/render_results_md.py
-# → docs/results/summary.md：每一档策略的收益与代价都在一起
+# → docs/results/summary.md: the gain and the cost of every policy tier, side by side
 ```

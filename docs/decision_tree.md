@@ -1,66 +1,64 @@
-# 决策树：遇到长文生成性能问题，先查哪一层
+# Decision Tree: Which Layer to Check First
 
-按"先观测、再定位、后修复"的顺序，从最可能影响长输出尾延迟的层开始排查。
+Work in the order observe → localize → fix, starting with the layer most likely to drive long-output tail latency.
 
-## 第 0 步：先确认你的观测口径
+## Step 0: Fix your measurement convention first
 
-p99 之类的分位必须用**最近秩**口径（`P_q = sorted(x)[⌈q/100·N⌉ − 1]`，见
-`loi/scheduler/simulator.py::percentile`）。用 `int(N*0.99)` 做下标在样本量小时
-会取到最大值，把 P99 当成"最慢一次"来看，会误导优化方向。
+Quantiles such as p99 must use the **nearest-rank** convention (`P_q = sorted(x)[⌈q/100·N⌉ − 1]`, see `loi/scheduler/simulator.py::percentile`). Indexing with `int(N*0.99)` returns the maximum at small sample sizes, which turns P99 into "the single slowest run" and points optimization in the wrong direction.
 
-本地复现全部现象与数字：
+Reproduce every effect and number locally:
 
 ```bash
 python scripts/run_all_experiments.py && python scripts/render_results_md.py
 ```
 
-## 快速定位流程
+## Fast Localization Flow
 
 ```text
-长输出慢 / 尾延迟高
-├─ 1. 是单个请求就慢，还是并发时慢？
-│     ├─ 单个就慢 ──→ 查 03 kernel 退化（长上下文是否退回慢 kernel）
-│     │                + 02 prefill/decode 占比（decode 是否节奏不稳）
-│     └─ 并发时慢 ──→ 查 01 调度（是否有长请求阻塞短请求）
-│                      + 05 KV（是否频繁 swap / OOM 逐出）
+Slow long-output / high tail latency
+├─ 1. Is a single request slow, or only under concurrency?
+│     ├─ Single-request slow ──→ check 03 kernel degradation (is the long context still on the fast kernel)
+│     │                          + 02 prefill/decode split (is decode cadence unstable)
+│     └─ Slow under concurrency ──→ check 01 scheduling (do long requests block short ones)
+│                                   + 05 KV (frequent swap / OOM eviction)
 │
-├─ 2. 生成后半段质量变差（重复/跑偏）？
-│     └─→ 查 04 质量监控（quality_monitor）+ 是否启用提前截断
+├─ 2. Quality degrades in the second half (repetition / drift)?
+│     └─→ check 04 quality monitor (quality_monitor) + whether early truncation is enabled
 │
-├─ 3. 显存周期性吃紧 / OOM？
-│     └─→ 查 05 KV 生命周期（预算水位线 / 三级缓存 / 分页回收）
+├─ 3. Memory pressure or OOM at a regular cadence?
+│     └─→ check 05 KV lifecycle (budget watermarks / three-tier cache / paged reclamation)
 │
-└─ 4. decode 单步延迟抖动大？
-      └─→ 查 02 prefill/decode 解耦（是否启用 chunked prefill / 分离部署）
+└─ 4. Decode step latency jitters?
+      └─→ check 02 prefill/decode decoupling (chunked prefill / disaggregated deployment)
 ```
 
-## 各层对应的首要修复动作
+## Primary Fix per Layer
 
-| 症状 | 首要动作 | 所在层 | 实测参考 |
+| Symptom | First action | Layer | Measured reference |
 |---|---|---|---|
-| 短请求被长请求拖慢（P99 高） | 启用 v2/v4 长输出感知调度 | `loi/scheduler/` | 短P99 209.9s → 102.4s（−51.2%） |
-| 长请求长期得不到服务（疑似饿死） | 启用 v3 老化 + 强制准入 | `loi/scheduler/` | v2 长请求 0/2 完成 → v3 2/2 |
-| decode 节奏抖动 | 调优 chunked prefill + 考虑分离部署 | `loi/prefill_decode/` | 超预算步 64.9% → 0% |
-| 长序列吞吐骤降 | 检查 kernel 是否退回 naive，强制 flash_attn_varlen | `loi/kernel/` | 阈值 4096；退化 ×2 以内会漏报 |
-| 长生成后半段重复/跑偏 | 启用质量监控 + 提前截断 | `loi/taskflow/` | repeat_ratio ≥ 0.25 判退化 |
-| KV 显存吃紧 / 频繁逐出 | 设 KV 预算水位线 + 三级缓存 offload | `loi/kv/` | 32 并发 8K = 32 GiB KV |
+| Short requests slowed by long ones (high P99) | Enable v2/v4 long-output-aware scheduling | `loi/scheduler/` | Short P99 209.9s → 102.4s (−51.2%) |
+| Long requests never get served (suspected starvation) | Enable v3 aging + enforced admission | `loi/scheduler/` | v2 long requests 0/2 complete → v3 2/2 |
+| Unstable decode cadence | Tune chunked prefill + consider disaggregated deployment | `loi/prefill_decode/` | Over-budget steps 64.9% → 0% |
+| Long-sequence throughput collapse | Verify the kernel selection, then force flash_attn_varlen | `loi/kernel/` | Threshold 4096; the detector reports from 2× baseline |
+| Repetition / drift late in a long generation | Enable the quality monitor + early truncation | `loi/taskflow/` | repeat_ratio ≥ 0.25 flags degradation |
+| KV memory pressure / frequent eviction | Set KV budget watermarks + three-tier cache offload | `loi/kv/` | 32 concurrent 8K = 32 GiB KV |
 
-## 推荐叠加顺序
+## Recommended Rollout Order
 
-1. 先上 **01 调度 v2/v4**（收益最直接，改动最小）
-   —— 但先想清楚：你能接受长请求 P99 上涨 53% 吗？不能就先上 v3。
-2. 再上 **02 chunked prefill / 分离部署**（稳定 decode 节奏）
-3. 并行加 **04 质量监控 + 05 KV 预算**（防资源浪费与显存压力）
-4. 最后 **03 kernel 选择器**（兜底长上下文 kernel 不退化）
+1. Start with **01 scheduling v2/v4** (the most direct gain, the smallest change)
+   — but decide first whether a 53% rise in long-request P99 is acceptable for your workload; if not, start with v3.
+2. Then add **02 chunked prefill / disaggregated deployment** (steadier decode cadence)
+3. In parallel, add **04 quality monitoring + 05 KV budget** (avoids wasted compute and memory pressure)
+4. Finally, add the **03 kernel selector** (keeps long-context kernel selection on the fast path)
 
-## 警惕：这些"优化"之间是互相冲突的
+## Trade-offs: These Optimizations Pull Against Each Other
 
-| 你做的动作 | 得到的 | 付出的 |
+| Action | What you gain | What it costs |
 |---|---|---|
-| 长输出感知排序（v2） | 短请求 P99 −51.2% | 长请求 P99 +53.1%，且长请求可能被饿死 |
-| 老化 + 强制准入（v3） | 长请求有界完成 | 短请求 P99 从 102.4s 回升到 189.4s |
-| 动态降级（v4） | 短请求 P99 161.4s | 长请求 P99 265.3s |
-| 减小 chunk size | decode 单步更快 | prefill 开销变大（chunk=32 时 ×1.8） |
-| KV 预算收紧 | 显存安全 | 换出/重算变多（预算 700 时 1481/12000 步超预算） |
+| Long-output-aware ordering (v2) | Short-request P99 −51.2% | Long-request P99 +53.1%, and long requests can starve |
+| Aging + enforced admission (v3) | Bounded long-request completion | Short-request P99 moves from 102.4s back to 189.4s |
+| Dynamic rebalancing (v4) | Short-request P99 161.4s | Long-request P99 265.3s |
+| Smaller chunk size | Faster decode steps | Higher prefill overhead (×1.8 at chunk=32) |
+| Tighter KV budget | Memory safety | More swap-out/recompute (1481/12000 steps over budget at a budget of 700) |
 
-先决定业务更在意哪一端，再按上表选点，而不是全部打开。
+Decide which end of the distribution your workload cares about, then pick the operating point from this table instead of enabling everything.
