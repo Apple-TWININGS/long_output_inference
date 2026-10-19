@@ -417,23 +417,45 @@ unstated.
 
 ## References
 
-[1] G.-I. Yu, J. S. Jeong, G.-W. Kim, S. Kim, B.-G. Chun. *Orca: A Distributed Serving System for
-Transformer-Based Generative Models.* OSDI 2022.
+Bibliographic details below were checked against arXiv abstract pages and the publishers'
+records. Where a paper exists both as a venue publication and as a preprint, both are given.
+
+[1] G.-I. Yu, J. S. Jeong, G.-W. Kim, S. Kim, B.-G. Chun. *Orca: A Distributed Serving System
+for Transformer-Based Generative Models.* **OSDI 2022**, pp. **521–538**, USENIX Association,
+ISBN 978-1-939133-28-1.
+&nbsp;· [USENIX page](https://www.usenix.org/conference/osdi22/presentation/yu) ·
+[PDF](https://www.usenix.org/system/files/osdi22-yu.pdf) — no arXiv version.
 
 [2] W. Kwon, Z. Li, S. Zhuang, Y. Sheng, L. Zheng, C. H. Yu, J. E. Gonzalez, H. Zhang, I. Stoica.
-*Efficient Memory Management for Large Language Model Serving with PagedAttention.* SOSP 2023.
+*Efficient Memory Management for Large Language Model Serving with PagedAttention.*
+**SOSP 2023**; **arXiv:2309.06180**.
+&nbsp;· [arXiv](https://arxiv.org/abs/2309.06180) ·
+[DOI](https://doi.org/10.48550/arXiv.2309.06180)
 
 [3] A. Agrawal, N. Kedia, A. Panwar, J. Mohan, N. Kwatra, B. S. Gulavani, A. Tumanov, R. Ramjee.
-*Taming Throughput-Latency Tradeoff in LLM Inference with Sarathi-Serve.* OSDI 2024.
+*Taming Throughput-Latency Tradeoff in LLM Inference with Sarathi-Serve.* **OSDI 2024**;
+**arXiv:2403.02310**.
+&nbsp;· [arXiv](https://arxiv.org/abs/2403.02310) ·
+[DOI](https://doi.org/10.48550/arXiv.2403.02310)
 
-[4] Y. Zhong, S. Liu, J. Chen, J. Hu, Y. Zhu, X. Liu, X. Jin, H. Zhang. *DistServe: Disaggregating
-Prefill and Decoding for Goodput-optimized Large Language Model Serving.* OSDI 2024.
+[4] Y. Zhong, S. Liu, J. Chen, J. Hu, Y. Zhu, X. Liu, X. Jin, H. Zhang. *DistServe:
+Disaggregating Prefill and Decoding for Goodput-optimized Large Language Model Serving.*
+**OSDI 2024**; **arXiv:2401.09670**.
+&nbsp;· [arXiv](https://arxiv.org/abs/2401.09670) ·
+[USENIX PDF](https://www.usenix.org/system/files/osdi24-zhong-yinmin.pdf)
 
 [5] P. Patel, E. Choukse, C. Zhang, A. Shah, Í. Goiri, S. Maleki, R. Bianchini. *Splitwise:
-Efficient Generative LLM Inference Using Phase Splitting.* ISCA 2024.
+Efficient Generative LLM Inference Using Phase Splitting.* **ISCA 2024**;
+**arXiv:2311.18677** (preprint title: "…using phase splitting").
+&nbsp;· [arXiv](https://arxiv.org/abs/2311.18677) ·
+[DOI 10.1109/ISCA59077.2024.00019](https://doi.org/10.1109/ISCA59077.2024.00019)
 
 [6] R. Qin, Z. Li, W. He, M. Zhang, Y. Wu, W. Zheng, X. Xu. *Mooncake: A KVCache-centric
-Disaggregated Architecture for LLM Serving.* arXiv:2407.00079, 2024.
+Disaggregated Architecture for LLM Serving.* **arXiv:2407.00079**.
+&nbsp;· [arXiv](https://arxiv.org/abs/2407.00079) ·
+[DOI](https://doi.org/10.48550/arXiv.2407.00079)
 
-[7] T. Dao, D. Y. Fu, S. Ermon, A. Rudra, C. Ré. *FlashAttention: Fast and Memory-Efficient Exact
-Attention with IO-Awareness.* NeurIPS 2022.
+[7] T. Dao, D. Y. Fu, S. Ermon, A. Rudra, C. Ré. *FlashAttention: Fast and Memory-Efficient
+Exact Attention with IO-Awareness.* **NeurIPS 2022**; **arXiv:2205.14135**.
+&nbsp;· [arXiv](https://arxiv.org/abs/2205.14135) ·
+[NeurIPS proceedings](https://proceedings.neurips.cc/paper_files/paper/2022/hash/67d57c32e20fd0a7a302cb81d36e40d5-Abstract-Conference.html)
