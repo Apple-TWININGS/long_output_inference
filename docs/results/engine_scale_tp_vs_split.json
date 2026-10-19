@@ -1,0 +1,117 @@
+{
+  "question": "TP=2 的收益是否随模型增大而增加？P/D 分离是否也随之变好？",
+  "answer": "TP=2 的收益从 1.5B 的 -17.6% 增长到 7B 的 -23.3%；P/D 分离在 1.5B 上是 +2.4%（无收益），7B 上因 connector 缺陷未能测得。",
+  "setup": {
+    "engine": "vLLM 0.10.2",
+    "torch": "2.8.0+cu128",
+    "gpus": "2x A800 80GB PCIe（PCIe switch，无 NVLink）",
+    "server_args": "1.5B: --max-model-len 12288 --max-num-seqs 6 --gpu-memory-utilization 0.35；7B: 同上限但 utilization 0.40",
+    "workload": "4 x 8192-output + 32 short，prompt 互不相同（无共享前缀）",
+    "note": "两模型各自与自己的单卡基线比较（相对值），绝对值不可跨模型比较。"
+  },
+  "qwen2_5_1_5b": {
+    "one_gpu": {
+      "n": 2,
+      "runs": [
+        "colocated-r1",
+        "colocated-r2"
+      ],
+      "short_p50_s": 55.89,
+      "short_p50_s_sd": 0.04,
+      "short_p99_s": 76.18,
+      "short_p99_s_sd": 1.07,
+      "long_p50_s": 62.83,
+      "long_p50_s_sd": 0.16,
+      "long_p99_s": 62.83,
+      "long_p99_s_sd": 0.16,
+      "makespan_s": 76.18,
+      "makespan_s_sd": 1.07
+    },
+    "tp2": {
+      "n": 4,
+      "runs": [
+        "tp2-r3",
+        "tp2-r4",
+        "tp2-r5",
+        "tp2-r6"
+      ],
+      "short_p50_s": 45.24,
+      "short_p50_s_sd": 0.87,
+      "short_p99_s": 62.74,
+      "short_p99_s_sd": 0.47,
+      "long_p50_s": 50.99,
+      "long_p50_s_sd": 0.35,
+      "long_p99_s": 50.99,
+      "long_p99_s_sd": 0.35,
+      "makespan_s": 62.75,
+      "makespan_s_sd": 0.47
+    },
+    "pd_split": {
+      "n": 2,
+      "runs": [
+        "disagg-r1",
+        "disagg-r2"
+      ],
+      "short_p50_s": 56.98,
+      "short_p50_s_sd": 3.3,
+      "short_p99_s": 77.97,
+      "short_p99_s_sd": 1.2,
+      "long_p50_s": 64.67,
+      "long_p50_s_sd": 0.29,
+      "long_p99_s": 64.68,
+      "long_p99_s_sd": 0.3,
+      "makespan_s": 77.98,
+      "makespan_s_sd": 1.2
+    },
+    "tp2_change_pct": -17.6,
+    "pd_split_change_pct": 2.4
+  },
+  "qwen2_5_7b": {
+    "one_gpu": {
+      "n": 2,
+      "runs": [
+        "colocated7b-r1",
+        "colocated7b-r2"
+      ],
+      "short_p50_s": 104.78,
+      "short_p50_s_sd": 0.08,
+      "short_p99_s": 145.93,
+      "short_p99_s_sd": 0.05,
+      "long_p50_s": 116.73,
+      "long_p50_s_sd": 0.03,
+      "long_p99_s": 116.73,
+      "long_p99_s_sd": 0.03,
+      "makespan_s": 145.94,
+      "makespan_s_sd": 0.05
+    },
+    "tp2": {
+      "n": 2,
+      "runs": [
+        "tp2_7b-r1",
+        "tp2_7b-r2"
+      ],
+      "short_p50_s": 81.47,
+      "short_p50_s_sd": 0.15,
+      "short_p99_s": 111.87,
+      "short_p99_s_sd": 1.44,
+      "long_p50_s": 90.66,
+      "long_p50_s_sd": 0.12,
+      "long_p99_s": 90.66,
+      "long_p99_s_sd": 0.12,
+      "makespan_s": 111.88,
+      "makespan_s_sd": 1.45
+    },
+    "tp2_change_pct": -23.3,
+    "pd_split": null,
+    "pd_split_status": "failed"
+  },
+  "trend": "TP=2 的收益随模型增大而增加：-17.6% (1.5B) → -23.3% (7B)。机制：每步 decode 需要读取的权重越大，摊到两张卡上省下的时间越多；而 P/D 分离搬走的 prefill 始终只占约 0.1%，与模型规模无关。",
+  "connector_failure": {
+    "model": "Qwen2.5-7B-Instruct",
+    "connector": "SharedStorageConnector over /dev/shm",
+    "non_eager_error": "RuntimeError: shape mismatch: value tensor of shape [2, 464, 256] cannot be broadcast to indexing result of shape [2, 464, 512]",
+    "eager_error": "IndexError: index out of range in self (torch.index_select in gpu_model_runner._prepare_inputs)",
+    "reading": "256 = 2 KV head × 128，512 = 4 KV head × 128：连接器按 2 个 KV head 切7B 的 4 个 KV head。eager 模式绕开了这个形状错误但撞上另一个输入准备错误。所以这不是配置问题，是该版本分离 prefill 路径对 7B 不可用。",
+    "consequence": "7B 的 P/D 分离数字缺失；'分离无收益' 的结论目前只有 1.5B 的实测支撑。"
+  }
+}

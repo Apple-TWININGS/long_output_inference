@@ -377,6 +377,28 @@ DistServe/Splitwise target many **short** requests under tight TTFT *and* TPOT b
 prefill interference is genuinely large. Read this as "when decode is 99.9%, buy decode speed", not
 as a refutation of phase splitting.
 
+**And the TP advantage grows with the model.** Repeating the comparison on Qwen2.5-7B, with each
+model measured against its own single-GPU baseline (absolute seconds are not comparable across
+models; the relative changes are):
+
+| Model | 1 GPU | TP=2 | Change | P/D split |
+|:---|---:|---:|---:|---:|
+| Qwen2.5-1.5B | 76.18 ± 1.07 s | 62.75 ± 0.47 s | **−17.6%** | 77.98 ± 1.20 s (+2.4%) |
+| Qwen2.5-7B | 145.94 ± 0.05 s | 111.88 ± 1.45 s | **−23.3%** | not measurable (below) |
+
+The mechanism predicts exactly this: TP pays back in proportion to the weights each decode step
+must stream, so a larger model gains more, while the share of time spent in prefill — the thing a
+split removes — stays at ~0.1% regardless of model size.
+
+**The 7B split could not be measured, and that is a documented gap.** vLLM 0.10.2's
+`SharedStorageConnector` — the only connector that works on a single host here — fails on
+Qwen2.5-7B in two different ways. With CUDA graphs it raises a shape mismatch
+(`[2, 464, 256]` vs `[2, 464, 512]`; 256 = 2 KV heads × 128 and 512 = 4 KV heads × 128, i.e. it
+slices for the 1.5B head count), and with `--enforce-eager` it raises
+`IndexError: index out of range` inside `gpu_model_runner._prepare_inputs`. So the claim "the split
+buys nothing" rests on the 1.5B measurement plus the model-size-independent argument that prefill
+is 0.1% of the request — **not** on a 7B split number.
+
 ### 3.4 KV capacity and the three-tier cache *(analytic + simulated)*
 
 *The KV footprint and concurrency columns are closed-form arithmetic (§3.5 of the formula

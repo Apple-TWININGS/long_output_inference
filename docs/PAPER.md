@@ -393,6 +393,30 @@ many *short* requests under simultaneously tight TTFT and TPOT budgets, where pr
 genuinely large. So this is a measured statement about a regime — "when decode is 99.9%, the second
 GPU belongs in the decode path" — not a general refutation of phase splitting.
 
+**The TP advantage grows with the model.** Repeating the comparison on Qwen2.5-7B, each model against
+its own single-GPU baseline:
+
+| Model | 1 GPU | TP=2 | Change | P/D split |
+|:---|---:|---:|---:|---:|
+| Qwen2.5-1.5B | 76.18 ± 1.07 s | 62.75 ± 0.47 s | **−17.6%** | 77.98 ± 1.20 s (+2.4%) |
+| Qwen2.5-7B | 145.94 ± 0.05 s | 111.88 ± 1.45 s | **−23.3%** | not measurable |
+
+This is what the mechanism predicts: TP pays back in proportion to the weights a decode step must
+stream, so a larger model gains more, whereas the fraction of time in prefill — all a split removes —
+is ~0.1% at any size. Raw data: `engine_scale_tp_vs_split.json`, `engine7b_{colocated,tp2}_r{1,2}.json`.
+
+**The 7B split could not be measured.** vLLM 0.10.2's `SharedStorageConnector`, the only connector
+that works for two co-located ranks here, fails on Qwen2.5-7B in two distinct ways: with CUDA graphs
+it raises a shape mismatch (`[2, 464, 256]` against `[2, 464, 512]` — 256 = 2 KV heads × 128,
+512 = 4 KV heads × 128, so it slices for the 1.5B head count), and with `--enforce-eager` it raises
+`IndexError: index out of range` in `gpu_model_runner._prepare_inputs`. Two different failures in two
+modes is a tooling defect, not a configuration error, and we report the gap rather than a number: the
+"split buys nothing" conclusion rests on the 1.5B measurement plus the size-independent argument that
+prefill is 0.1% of the request. A second attempt also had to isolate `VLLM_CACHE_ROOT` per instance —
+sharing one torch-compile cache between the two half-servers made them race on artifact renames
+(`FileNotFoundError ... .tmp -> ...`), which is worth knowing for anyone reproducing two engines from
+one container.
+
 A measurement-hygiene note: the first TP=2 attempt produced 99.1 s and 70.0 s (a 41% spread) because
 another job on the same machine was releasing GPU memory during vLLM's memory profiling. Those runs
 were discarded and repeated on an exclusively held pair of GPUs, which gave 62.2–63.2 s (±0.5 s).
