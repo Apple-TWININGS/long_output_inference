@@ -17,7 +17,7 @@
 
 **Status.** *Measured* on real hardware: the A800 decode/prefill/overlap calibration (§3.5), the KV-transfer cost on two topologies — PCIe P2P and a public gateway (§3.3), the quality-threshold calibration on 1.5B and 7B models (§3.7), and the **real-engine scheduling comparison on vLLM** (§3.1b). *Simulated*, deterministically and with fixed seeds: scheduling tail latency and starvation (§3.1–§3.2), the disaggregation latency table (§3.3), KV capacity/cache (§3.4), and the end-to-end pipeline (§3.8). §6 restates this per table.
 
-**Evidence.** **53 regression tests** (`python -m pytest` → `53 passed`); every simulated table regenerates from `scripts/run_all_experiments.py` into `docs/results/experiment_results.json`; and a CI guard (`scripts/check_results_drift.py`, §4) fails the build when a documented number stops matching what the code produces.
+**Evidence.** **54 regression tests** (`python -m pytest` → `54 passed`); every simulated table regenerates from `scripts/run_all_experiments.py` into `docs/results/experiment_results.json`; and a CI guard (`scripts/check_results_drift.py`, §4) fails the build when a documented number stops matching what the code produces.
 
 ---
 
@@ -115,7 +115,7 @@ column of comparable numbers.
 |:--|:--|:--|:--|
 | 3.1–3.2 | tail latency and starvation across four policies | **simulated** — virtual clock (1 step = 20 ms), fixed seeds | CI |
 | 3.1b | the same tail-latency claim on a real engine | **measured**, vLLM 0.10.2 on one A800 | GPU only |
-| 3.3 | colocated vs disaggregated decode | **simulated** (assumed step distributions) + **measured** link cost, two topologies | CI + GPU |
+| 3.3 | colocated vs disaggregated decode | **simulated** (assumed step distributions) + **measured** link cost on two topologies + a **measured** real same-host split that shows no gain | CI + GPU |
 | 3.4 | KV footprint, concurrency limit, tier behaviour | **analytic** (closed form) + **simulated** cache trace | CI |
 | 3.5–3.6 | decode/prefill/interleave/kernel timings | **measured**, A800 80 GB | GPU only |
 | 3.7 | quality-threshold separation | **measured**, two real models | GPU only |
@@ -298,6 +298,46 @@ topology plus engine, not a constant:**
 
 The same arithmetic for the other payloads, at each path's bandwidth, is in
 `docs/results/crossnode_link.json` and `docs/results/p2p_kv_transfer.json`.
+
+#### What a real same-host split actually delivered: nothing *(measured)*
+
+The table above is a simulation with an *assumed* interleave ratio. We then built the real
+thing — two A800s, GPU0 running only prefill, GPU1 running only decode, KV handed over through
+`SharedStorageConnector` over `/dev/shm` — and measured it against the colocated baseline with
+**only the deployment variable changed** (same model, same `--max-num-seqs 6`, same
+`--max-model-len`, same prompts, same server flags; 2 runs per arm):
+
+| Metric | Colocated (1 GPU) | Disaggregated (2 GPUs) | Change |
+|:---|---:|---:|---:|
+| Short P50 | 55.89 ± 0.04 s | 56.98 ± 3.30 s | +2.0% |
+| Short P99 | **76.18 ± 1.07 s** | **77.97 ± 1.20 s** | **+2.3%** |
+| Long P99 | 62.83 ± 0.16 s | 64.68 ± 0.30 s | +2.9% |
+| Makespan | 76.18 ± 1.07 s | 77.98 ± 1.20 s | +2.4% |
+
+**The split buys nothing and costs ~2%.** The KV handoff is genuinely happening — the decode
+instance logs **60 `External Cache Hit`** events — so this is not "the transfer silently failed";
+it is the honest answer for this configuration. The reason is the same fact this repository
+opens with: **decode is 99.9% of latency**, so removing prefill from the decode GPU can save at
+most 0.1%. Whether it saves *anything* depends on how badly the engine interleaves them — the
+measured bracket is **1.00×** (independent CUDA stream) to **3.41×** (serialized). vLLM at these
+settings is already in the 1.00× regime, so there is no decode time to recover, and the proxy
+hop plus tmpfs handoff show up as the ~2% loss.
+
+That result is the useful one, and it is uncomfortable for the simulation above: the simulated
+table assumes a step ratio of 28/16 = 1.75×, i.e. it *presumes* a partially-serialized engine.
+On a real engine that already overlaps, the same technique is a small net loss. **Disaggregation
+is a fix for a serializing engine, not a default.** The transfer-cost table says what it would
+cost; this experiment says whether there is anything to buy back — and here there was not.
+
+(A measurement bug was fixed on the way: all requests previously shared one prompt template, so
+the engine's prefix cache made every prefill after the first nearly free — measured hit rate
+**94.5%**. Each request now gets a distinct prompt (hit rate 0–48%), pinned by a regression test.
+Without that fix the workload does not exercise prefill at all.)
+
+Raw data: `docs/results/engine_disagg_ab.json` plus the per-run
+`engine_{colocated,disagg}_r{1,2}.json`; driver
+`loi/scheduler/benchmarks/compare_engine_scheduling.py`, proxy
+`loi/prefill_decode/experiments/disagg_proxy.py`.
 
 ### 3.4 KV capacity and the three-tier cache *(analytic + simulated)*
 
@@ -667,13 +707,15 @@ below is a fact about the work, kept with the number it qualifies.
 - Scheduler numbers come from a **simulator**, not from a real serving engine: the four policies
   are compared under one workload definition, on a virtual clock, so the comparison is
   apples-to-apples and byte-reproducible — but it is a model of a deployment, not a deployment.
-- **The real-engine comparison has been run** (§3.1b): vLLM 0.10.2 on one A800, two
-  scheduling configurations against the simulator's workload, and the effect reproduces in
-  both direction and rough magnitude. What it still is not: a production cluster, a
-  multi-model benchmark, or a chat-quality evaluation — it is one model (Qwen2.5-1.5B), one
-  GPU, one workload shape, and the engine's static-priority scheduling is an approximation
-  of the simulator's shortest-remaining-first policy, not an implementation of it.
+- **The real-engine comparisons have been run** (§3.1b, §3.3): vLLM 0.10.2 on A800s, scheduling
+  configurations against the simulator's workload, and a real same-host prefill/decode split
+  against its colocated baseline. The scheduling effect reproduces in direction and rough
+  magnitude; the split reproduces *nothing* because the engine already overlaps prefill with
+  decode. What these are still not: a production cluster, a multi-model benchmark, or a
+  chat-quality evaluation — one model (Qwen2.5-1.5B), one workload shape, and the engine's
+  static-priority scheduling is an approximation of the simulator's shortest-remaining-first
+  policy, not an implementation of it. The split's KV crosses `/dev/shm`, not RDMA.
 
 **What is not claimed anywhere in this repository.** No production-deployment speedup, no
-end-to-end serving benchmark against vLLM/SGLang/TRT-LLM (integration skeletons only), no
-multi-node run, no quality claim beyond the two models and the four prompts measured above.
+end-to-end serving benchmark against vLLM/SGLang/TRT-LLM *beyond the two vLLM arms measured here*,
+no multi-node run, no quality claim beyond the two models and the four prompts measured above.

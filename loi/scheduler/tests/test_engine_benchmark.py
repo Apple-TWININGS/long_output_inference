@@ -56,7 +56,36 @@ def test_percentile_matches_simulator_convention():
     print("[PASS] test_percentile_matches_simulator_convention")
 
 
+def test_prompts_are_distinct():
+    """
+    每个请求的 prompt 必须互不相同，且不共享长前缀。
+
+    否则引擎的前缀缓存会把除第一个之外的每次 prefill 变成近乎免费的命中——实测命中率
+    达到 94.5%——于是这个基准想压的"prefill 与 decode 争抢"根本不会发生，测出来的
+    只有排队。这个坑真的踩过，所以用测试钉住。
+    """
+    wl = bench.build_workload(n_long=4, n_short=32, long_out=8192)
+    prompts = [bench.make_prompt(rid, kind, mt) for rid, kind, mt in wl]
+    assert len(set(prompts)) == len(prompts), "prompt 必须两两不同"
+
+    def lcp(a: str, b: str) -> int:
+        n = 0
+        for x, y in zip(a, b):
+            if x != y:
+                break
+            n += 1
+        return n
+
+    longs = [p for p, (_, k, _) in zip(prompts, wl) if k == "long"]
+    worst = max(lcp(a, b) for i, a in enumerate(longs) for j, b in enumerate(longs) if i != j)
+    assert worst <= 20, f"长请求之间公共前缀过长: {worst} chars"
+    # 同一请求重复调用必须稳定（种子确定）
+    assert bench.make_prompt("long-00", "long", 8192) == prompts[0]
+    print("[PASS] test_prompts_are_distinct", f"最长公共前缀 {worst} chars")
+
+
 if __name__ == "__main__":
     test_workload_shape_matches_simulator()
     test_priority_mapping_puts_shorts_first()
     test_percentile_matches_simulator_convention()
+    test_prompts_are_distinct()

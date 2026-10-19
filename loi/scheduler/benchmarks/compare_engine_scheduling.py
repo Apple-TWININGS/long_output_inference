@@ -78,12 +78,40 @@ def build_workload(n_long: int, n_short: int, long_out: int,
     return out
 
 
-def make_prompt(kind: str, max_tokens: int) -> str:
-    """A prompt long enough to be a real prefill, short enough to keep the run quick."""
-    head = ("深海潜艇在冰层下缓慢下潜，声呐回波勾勒出未知海沟的轮廓。"
-            "船员们记录着洋流与盐雾的变化，坐标在屏幕上逐渐清晰。")
-    body = (head * 24)[:1200] if kind == "long" else (head * 6)[:300]
-    return body + "\n\n请续写这一段。"
+_TOPICS = (
+    "深海潜艇在冰层下缓慢下潜，声呐回波勾勒出未知海沟的轮廓",
+    "守塔人把灯芯修剪到合适的长度，风暴正在外海聚集",
+    "城市在清晨五点醒来，洒水车的声音先于光线抵达",
+    "机器人第一次握笔，关节的力矩反馈让它迟疑了半秒",
+    "旧书店的木地板在脚下轻响，书架顶层的灰尘缓慢飘落",
+    "货轮穿过海峡时，船长在航海日志上记下风向与吃水",
+    "雨林深处的菌丝网络正在交换养分，肉眼看不见却从未停歇",
+    "望远镜对准猎户座旋臂，数据在磁盘上安静累积",
+    "老式打字机的金属字锤敲击色带，留下一行行不均匀的墨迹",
+    "冰川融水汇成溪流，把矿物碎屑带向更远的河口",
+    "面包房的酵母在温水中苏醒，气泡一个接一个浮起",
+    "档案馆的恒温系统低鸣，纸页的酸化在缓慢进行",
+    "风电场叶片调整桨距角，应付午后突然增强的阵风",
+    "手术灯下的缝合线走针均匀，监护仪的节律稳定",
+    "沙漠里的观测站在夜间降温，金属支架发出细微的爆裂声",
+    "图书馆的自动分拣线把书推入正确的格口，传感器逐个确认",
+)
+
+
+def make_prompt(rid: str, kind: str, max_tokens: int) -> str:
+    """
+    为每个请求生成**互不相同**的 prompt。
+
+    这不是装饰性的细节：如果所有请求共用同一个长前缀，引擎的前缀缓存会让除第一个之外的
+    每次 prefill 都变成近乎免费的命中（实测命中率 94.5%），于是这个基准赖以成立的
+    "prefill 与 decode 争抢" 现象就消失了，测出来的只是排队。请求之间必须没有共享前缀。
+    """
+    rng = random.Random(f"{SEED}-{rid}-{kind}")
+    n_phrases = 24 if kind == "long" else 6
+    picks = [rng.choice(_TOPICS) for _ in range(n_phrases)]
+    limit = 1200 if kind == "long" else 300
+    body = "，".join(picks)[:limit]
+    return f"【任务 {rid}】\n\n{body}。\n\n请续写这一段。"
 
 
 def priority_for(kind: str, mode: str, max_tokens: int) -> int | None:
@@ -118,7 +146,7 @@ def one_request(port: int, rid: str, kind: str, max_tokens: int,
     """
     body = {
         "model": model,
-        "prompt": make_prompt(kind, max_tokens),
+        "prompt": make_prompt(rid, kind, max_tokens),
         "max_tokens": max_tokens,
         "temperature": 0.8,
         "top_p": 0.95,

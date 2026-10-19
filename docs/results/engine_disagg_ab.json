@@ -1,0 +1,59 @@
+{
+  "question": "同机 prefill/decode 分离相对共置，能否降低长输出负载下的尾延迟？",
+  "answer": "不能 —— 在这套配置下分离略慢约 2%，与'decode 占 99.9% 延迟'的基本事实以及 vLLM 已处于 1.00× 重叠区一致。",
+  "setup": {
+    "engine": "vLLM 0.10.2",
+    "torch": "2.8.0+cu128",
+    "model": "Qwen2.5-1.5B-Instruct",
+    "gpus": "2x A800 80GB PCIe (共置臂只用 GPU0)",
+    "server_args": "--max-model-len 12288 --max-num-seqs 6 --gpu-memory-utilization 0.35（两臂相同，均不启用 enforce-eager）",
+    "connector": "SharedStorageConnector over /dev/shm (tmpfs)",
+    "workload": "4 x 8192-output + 32 short，prompt 互不相同（无共享前缀）",
+    "rounds_per_arm": 2
+  },
+  "colocated_1gpu": {
+    "n": 2,
+    "short_p50_s": 55.89,
+    "short_p50_s_sd": 0.04,
+    "short_p99_s": 76.18,
+    "short_p99_s_sd": 1.07,
+    "long_p50_s": 62.83,
+    "long_p50_s_sd": 0.16,
+    "long_p99_s": 62.83,
+    "long_p99_s_sd": 0.16,
+    "makespan_s": 76.18,
+    "makespan_s_sd": 1.07
+  },
+  "disaggregated_2gpu": {
+    "n": 2,
+    "short_p50_s": 56.98,
+    "short_p50_s_sd": 3.3,
+    "short_p99_s": 77.97,
+    "short_p99_s_sd": 1.2,
+    "long_p50_s": 64.67,
+    "long_p50_s_sd": 0.29,
+    "long_p99_s": 64.68,
+    "long_p99_s_sd": 0.3,
+    "makespan_s": 77.98,
+    "makespan_s_sd": 1.2
+  },
+  "change_pct": {
+    "short_p50_s": 2.0,
+    "short_p99_s": 2.3,
+    "long_p50_s": 2.9,
+    "long_p99_s": 2.9,
+    "makespan_s": 2.4
+  },
+  "kv_handoff_confirmed": {
+    "decode_side_external_cache_hits": 60,
+    "note": "decode 侧日志出现 60 次 External Cache Hit，KV 交接真实发生；因此'没有收益'不是'交接没生效'。"
+  },
+  "interpretation": [
+    "decode 占端到端 99.9%：把 prefill 移出 decode 所在的卡，理论上最多省 0.1%。",
+    "实测交织惩罚区间为 1.00×（独立 CUDA 流重叠）到 3.41×（串行切块）。",
+    "vLLM 在 max-num-seqs=6、约 500 token prompt 下已处于 1.00× 重叠区，因此没有可回收的 decode 时间。",
+    "→ 分离只在引擎处于串行（3.41×）区间时才有正收益；本实验给出的是'已重叠'一侧的实测证据。",
+    "分离臂多出的 ~2% 可归因于代理跳数与 tmpfs 交接开销。"
+  ],
+  "caveat": "KV 经 tmpfs 交接，不是 RDMA；因此本实验测的是调度结构而非传输代价。传输代价另有实测（p2p_kv_transfer*.json / crossnode_link.json）。"
+}

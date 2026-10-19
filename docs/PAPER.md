@@ -308,15 +308,45 @@ misleading in either direction:
 - **Across a public gateway** the transfer is a real 7.2% surcharge on every request, and
   disaggregation must beat that before it pays for itself.
 
-**Negative result: same-host disaggregation did not run.** Both half-servers start under vLLM
-0.10.2's `P2pNcclConnector` given a matching `kv_connector_extra_config.http_port`, but the second
-rank fails with `zmq.error.ZMQError: Address already in use` on the connector's handshake port when
-both ranks share a host. The connector derives that port from `kv_port + rank_offset` and exposes
-no extra-config key to override it (`get_from_extra_config` accepts only `proxy_ip`, `proxy_port`,
-`mem_pool_size_gb`, `send_type`, `nccl_num_channels`); the engine's documented P/D examples assume
-one rank per node. A co-located split therefore requires the connector's proxy mode and its extra
-coordination service, which we did not stand up. We report the transfer cost such a split would pay
-(23,979 MiB/s) and **not** an end-to-end split number.
+**A real same-host split, measured: it buys nothing on this workload.** The `P2pNcclConnector` path
+first failed — both half-servers bind `kv_port + rank_offset`, and with two co-located ranks and no
+proxy configured they collide on the same handshake port (`zmq.error.ZMQError: Address already in
+use`); the connector exposes no extra-config key to move that port and its examples assume one rank
+per node. Rather than stand up the proxy coordination service, we built the split on
+`SharedStorageConnector` with the KV exchanged through `/dev/shm` (tmpfs), which needs no sockets and
+no discovery — and it runs.
+
+Two A800s, GPU0 prefill-only, GPU1 decode-only, compared against the colocated baseline with **only
+the deployment variable changed** (same model, `--max-num-seqs 6`, `--max-model-len 12288`, same
+prompts, same flags; 2 runs per arm):
+
+| Metric | Colocated (1 GPU) | Disaggregated (2 GPUs) | Change |
+|:---|---:|---:|---:|
+| Short P50 | 55.89 ± 0.04 s | 56.98 ± 3.30 s | +2.0% |
+| Short P99 | **76.18 ± 1.07 s** | **77.97 ± 1.20 s** | **+2.3%** |
+| Long P99 | 62.83 ± 0.16 s | 64.68 ± 0.30 s | +2.9% |
+| Makespan | 76.18 ± 1.07 s | 77.98 ± 1.20 s | +2.4% |
+
+The handoff is genuinely happening — the decode instance logs **60 `External Cache Hit`** events and
+its prefix-cache hit rate comes from the imported blocks — so "no gain" is not "no transfer". The
+explanation is the repository's opening fact: **decode is 99.9% of latency**, so removing prefill
+from the decode GPU can recover at most 0.1%, and only to the extent the engine was serializing
+prefill against decode. vLLM at these settings is already in the measured **1.00×** (fully
+overlapped) regime, so there is nothing to recover and the extra hop costs ~2%.
+
+**This is the sharpest result in the paper, and it cuts against our own simulation.** §5.2's
+disaggregation table assumes a step ratio of 28/16 = 1.75×, i.e. it *presumes* a partially
+serialized engine. On an engine that already overlaps, the same technique is a small net loss.
+Disaggregation is a remedy for a serializing engine, not a default — which is exactly the decision
+rule the 1.00×/3.41× bracket predicted, now confirmed end to end.
+
+A measurement bug was fixed while building this: every request had previously shared one prompt
+template, so the engine's prefix cache made all prefills after the first nearly free (measured hit
+rate **94.5%**); each request now receives a distinct prompt (hit rate 0–48%), pinned by a
+regression test. Without that fix the workload never exercises prefill.
+
+Raw data: `docs/results/engine_disagg_ab.json` and `engine_{colocated,disagg}_r{1,2}.json`; proxy:
+`loi/prefill_decode/experiments/disagg_proxy.py`.
 
 ### 5.4 Hardware calibration
 
@@ -485,9 +515,12 @@ central scheduling claim verified against a real engine rather than left as a si
   Qwen2.5-1.5B-Instruct, 4×8192 + 32-short burst. n=3 per configuration; spread (0.06–1.3 s) is far
   below the effects (35–80 s), but these magnitudes are solid *for this hardware and workload*,
   not universal constants.
-- **No successful end-to-end same-host disaggregation** (§5.3.3), so the ~292× link-cost span is
-  established but its consequence for an actual split deployment is inferred from the measured
-  interleave bounds (1.00×/3.41×) rather than observed directly.
+- **The same-host split ran, but only over tmpfs.** The disaggregated arm exchanges KV through
+  `/dev/shm` rather than RDMA, so it measures the *scheduling structure* (dedicated prefill GPU) and
+  not the interconnect. The ~2% loss is therefore attributable to the extra hop and the storage
+  handled transfer; an RDMA-connected split would pay less. What the experiment does establish is
+  the more important half: on an engine already in the 1.00× overlap regime there is no decode time
+  to win back, whatever the interconnect.
 - **No NVLink measurement.** The measurement host exposes two A800s over a PCIe switch with all
   NVLink links inactive, so NVLink could not be exercised. The PCIe number is a conservative stand-in
   (NVLink would be faster), but "not measured here" is not "measured to be smaller". A multi-node
@@ -529,10 +562,11 @@ Everything in this paper is regenerable from the repository:
 | Interleave bounds | `loi/prefill_decode/experiments/measure_overlap_streams.py` → `docs/results/overlap_streams.json` |
 | Link costs (§5.3) | `measure_p2p_kv_transfer.py` (`--sweep`), `measure_crossnode_link.py` → `p2p_kv_transfer.json`, `p2p_kv_transfer_sweep.json`, `crossnode_link.json` |
 | Engine comparison (§5.2) | `loi/scheduler/benchmarks/compare_engine_scheduling.py` → `docs/results/engine_variance.json` |
+| Same-host P/D split (§5.3) | `disagg_proxy.py` + `SharedStorageConnector` over `/dev/shm` → `engine_disagg_ab.json`, `engine_{colocated,disagg}_r{1,2}.json` |
 | Quality calibration (§5.6) | `calibrate_quality_threshold.py` → `quality_threshold{,_7b}.json`; `relative_threshold_scan.py` → `quality_relative_threshold.json` |
 | Swap economics (§5.5) | `loi/kv/experiments/measure_swap_reuse.py` → `swap_reuse.json` |
 
-Test suite: `python -m pytest` → **53 passed**. Every table in the README is tagged *simulated*,
+Test suite: `python -m pytest` → **54 passed**. Every table in the README is tagged *simulated*,
 *analytic*, *measured*, or *executed*, and the repository ships no number whose provenance is
 unstated.
 
