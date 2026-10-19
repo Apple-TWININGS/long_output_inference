@@ -1,9 +1,9 @@
 {
-  "generated_at": "2026-09-18T07:03:18+00:00",
+  "generated_at": "2026-10-19T04:25:57+00:00",
   "python": "3.14.4",
   "platform": "win32",
   "step_ms": 20.0,
-  "wall_time_s": 13.35,
+  "wall_time_s": 13.57,
   "failures": [],
   "experiments": {
     "loi.scheduler.benchmarks.benchmark_tail_latency": {
@@ -579,6 +579,17 @@
         "misses": 0,
         "hit_rate": 1.0,
         "dropped_mb": 0.0,
+        "swapped_out": {
+          "gpu": 74,
+          "cpu": 0
+        },
+        "revived": {
+          "cpu": 10,
+          "disk": 0
+        },
+        "distinct_evicted": 74,
+        "distinct_refetched": 10,
+        "reuse_rate": 0.135,
         "migrated_blocks": 74
       }
     },
@@ -601,7 +612,7 @@
         "outline": "[{\"title\": \"第1章\", \"target\": 1500}, {\"title\": \"第2章\", \"target\": 1500}, {\"title\": \"第3章\", \"target\": 1500}, {\"title\": \"第4章\", \"target\": 1500}, {\"title\": \"第5章\", \"target\": 1500}]",
         "tokens": 7534,
         "progress": 0.92,
-        "elapsed_s": 0.011,
+        "elapsed_s": 0.007,
         "checkpoints": 5,
         "checkpoint_steps": [
           1505,
@@ -624,7 +635,18 @@
           },
           "misses": 0,
           "hit_rate": 1.0,
-          "dropped_mb": 0.0
+          "dropped_mb": 0.0,
+          "swapped_out": {
+            "gpu": 5,
+            "cpu": 0
+          },
+          "revived": {
+            "cpu": 2,
+            "disk": 0
+          },
+          "distinct_evicted": 5,
+          "distinct_refetched": 2,
+          "reuse_rate": 0.4
         },
         "kv_budget_actions": {
           "allow": 4,

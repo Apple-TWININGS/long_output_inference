@@ -47,12 +47,92 @@ def timeit(fn, iters: int, warmup: int = 3) -> list:
     return out
 
 
+def sweep(args) -> int:
+    """
+    载荷大小扫描。
+
+    为什么需要它：只报一个 512 MiB 的数字，读者有理由怀疑那是一个精心挑过的点
+    （"也许 292× 只在这个尺寸成立"）。把曲线画出来可以直接回答：带宽在大载荷上
+    饱和，小载荷退化为延迟受限——而后者的绝对时间小到不影响结论。
+
+    同时这也是对 NVLink 问题的诚实回应：本机两卡是 PCIe switch（topo=PXB，
+    NVLink 全部 inactive），所以**无法**在这里测 NVLink。但 NVLink 的带宽只会
+    更高，因此"同机传输代价可忽略"这个结论在 NVLink 下更成立（保守方向）。
+    """
+    if torch.cuda.device_count() < 2:
+        print(f"需要至少 2 张卡，当前 {torch.cuda.device_count()}", file=sys.stderr)
+        return 2
+
+    peer_01 = torch.cuda.can_device_access_peer(0, 1)
+    print(f"GPU0: {torch.cuda.get_device_properties(0).name}")
+    print(f"GPU1: {torch.cuda.get_device_properties(1).name}")
+    print(f"P2P 0->1: {peer_01}\n")
+    torch.cuda.set_device(0)
+
+    sizes = [1, 4, 16, 64, 128, 256, 512, 1024]
+    rows = []
+    print(f"{'MiB':>6} {'ms(median)':>12} {'MiB/s':>10} {'GB/s':>7} "
+          f"{'1 GiB 用时':>12}")
+    print("-" * 56)
+    for mib in sizes:
+        n_elem = (mib << 20) // 2
+        src = torch.empty(n_elem, dtype=torch.float16, device="cuda:0").normal_()
+        dst = torch.empty(n_elem, dtype=torch.float16, device="cuda:1")
+        torch.cuda.synchronize()
+        iters = max(3, min(args.iters, 2_000_000_000 // max(1, mib << 20)))
+        ts = timeit(lambda: dst.copy_(src), iters, warmup=2)
+        med = statistics.median(ts)
+        bw = mib / med
+        gib_s = (1024 / bw)
+        rows.append({"mib": mib, "median_ms": round(med * 1000, 3),
+                     "mib_s": round(bw, 1), "gb_s": round(bw / 1024, 2),
+                     "one_gib_s": round(gib_s, 4)})
+        print(f"{mib:>6} {med * 1000:>12.3f} {bw:>10.0f} {bw / 1024:>7.2f} "
+              f"{gib_s:>11.4f}s")
+        del src, dst
+        torch.cuda.empty_cache()
+
+    # 结论：用最大的两档看饱和带宽
+    big = [r for r in rows if r["mib"] >= 256]
+    sat = statistics.mean(r["mib_s"] for r in big)
+    small = [r for r in rows if r["mib"] <= 4]
+    small_ms = statistics.mean(r["median_ms"] for r in small)
+    print(f"\n饱和带宽（≥256 MiB）: {sat:,.0f} MiB/s ({sat / 1024:.1f} GB/s)")
+    print(f"小载荷（≤4 MiB）平均耗时: {small_ms:.3f} ms —— 延迟受限，但绝对量可忽略")
+    print(f"1 GiB KV 传输: {1024 / sat:.4f} s = "
+          f"{1024 / sat / (8192 * DECODE_STEP_S):.4%} 的 decode 时间")
+    print(f"\n跨公网网关实测 82.1 MiB/s → 同机快 {sat / 82.1:,.0f} 倍")
+    print("注：本机两卡为 PCIe switch（NVLink 全部 inactive），无法测 NVLink；")
+    print("    NVLink 带宽只会更高，故“同机可忽略”的结论在 NVLink 下更成立。")
+
+    doc = {"gpu0": torch.cuda.get_device_properties(0).name,
+           "gpu1": torch.cuda.get_device_properties(1).name,
+           "peer_0_to_1": peer_01,
+           "topology_note": "PCIe switch (PXB); NVLink inactive on this host — "
+                            "NVLink could not be measured, and would be faster",
+           "sweep": rows,
+           "saturated_mib_s": round(sat, 1),
+           "small_payload_ms": round(small_ms, 3),
+           "one_gib_s": round(1024 / sat, 4),
+           "fraction_of_decode": round(1024 / sat / (8192 * DECODE_STEP_S), 6),
+           "speedup_vs_public_gateway": round(sat / 82.1, 1)}
+    with open(args.out, "w", encoding="utf-8", newline="\n") as f:
+        json.dump(doc, f, ensure_ascii=False, indent=2)
+    print(f"\nwritten to {args.out}")
+    return 0
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default="p2p.json")
     ap.add_argument("--size-mib", type=int, default=512)
     ap.add_argument("--iters", type=int, default=20)
+    ap.add_argument("--sweep", action="store_true",
+                    help="扫描多个载荷大小，确认带宽不是单点结论")
     args = ap.parse_args(argv)
+
+    if args.sweep:
+        return sweep(args)
 
     if torch.cuda.device_count() < 2:
         print(f"需要至少 2 张卡，当前 {torch.cuda.device_count()}", file=sys.stderr)

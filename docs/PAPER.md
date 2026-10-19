@@ -254,9 +254,33 @@ two topologies, against the same 173.5 s of decode:
 | Two separate instances, public network gateway | 82.1 MiB/s | 12.5 s | **7.2%** |
 
 The span is **~292×**. A cipher control on the inter-node path showed the gateway link, not SSH
-encryption, is the constraint there (switching ciphers moved throughput by ~20%). The engineering
-consequence is that a single published "transfer overhead" number would be misleading in either
-direction:
+encryption, is the constraint there (switching ciphers moved throughput by ~20%).
+
+A single number invites the objection that it is a cherry-picked point, so the intra-host path was
+swept across payload sizes (1 MiB → 1 GiB):
+
+| Payload | 1 MiB | 4 MiB | 16 MiB | 64 MiB | 128 MiB | 256 MiB | 512 MiB | 1 GiB |
+|:---|---:|---:|---:|---:|---:|---:|---:|---:|
+| MiB/s | 16,906 | 21,772 | 23,427 | 23,894 | 23,970 | 24,010 | 24,030 | 24,038 |
+| × public gateway | **206×** | 265× | 285× | 291× | 292× | 292× | 293× | 293× |
+
+The curve saturates at **24,026 MiB/s (23.5 GB/s)** for payloads ≥256 MiB; the 1 MiB point is
+latency-limited but costs 0.059 ms in absolute terms, which is irrelevant. **Even at the smallest
+payload measured the intra-host path is 206× the inter-node one**, so the conclusion does not
+depend on the size chosen. Raw data: `docs/results/p2p_kv_transfer_sweep.json`.
+
+**On NVLink — measured? No, and the omission has a known sign.** The two accelerators on the
+measurement host are attached through a PCIe switch (`nvidia-smi topo -m` reports `PXB`;
+`nvidia-smi nvlink -s` reports *all links inactive*), so a NVLink figure **could not be produced
+here and is not claimed**. This cuts in one direction: NVLink bandwidth exceeds PCIe, so a NVLink
+deployment moves the same KV faster, which makes "intra-host transfer is negligible" *more* true,
+not less — the PCIe figure is a conservative stand-in. What stays genuinely unmeasured is a
+multi-node fabric (InfiniBand/RoCE), where the binding constraint is the latency of many small
+transfers rather than bulk bandwidth; the 1 MiB point (0.059 ms) bounds that cost *within* a host
+and must not be read as a fabric number.
+
+The engineering consequence is that a single published "transfer overhead" number would be
+misleading in either direction:
 
 - On a **same-host or RDMA-class fabric** the transfer is free (0.02% of decode). The
   disaggregation decision reduces entirely to how much decode time the engine recovers by removing
@@ -310,8 +334,42 @@ below 2× is invisible to it by construction.
 | llama2-70b (MHA, 64 KV heads) | 2560 KiB | 20.0 GiB | 3 |
 
 The MHA/GQA ratio is the whole table: a comparable parameter count with **4× the KV heads**
-(32 vs 8) costs **4× the KV per token** (512 vs 128 KiB) and therefore 4× less concurrency. In a
-simulated three-tier trace the GPU absorbs 97.8% of accesses with zero misses, but the trace is
+(32 vs 8) costs **4× the KV per token** (512 vs 128 KiB) and therefore 4× less concurrency.
+
+**Is the swap policy actually worth running?** A hit rate cannot answer that: a block evicted to
+host memory may never be touched again, in which case the migration was pure overhead. The
+decisive quantity is the **reuse rate of swapped-out blocks** — of the blocks pushed out of the
+GPU tier, what fraction is later read back. We now instrument it (by block identity, not by
+per-tier events; per-tier arithmetic is diluted as blocks cascade GPU→CPU→disk and gives
+non-monotonic, therefore wrong, numbers).
+
+Given the measured costs (128 MiB block; 10.48 ms to move it over the host path at 12,215 MiB/s;
+92.98 ms to recompute 1024 tokens of prefill at 0.0908 ms/token), the two options when the GPU is
+full are *swap* and *drop-and-recompute*. Their expected costs cross at
+
+```
+r*  =  c_out / (2·c_recompute − c_in)  =  10.48 / (2·92.98 − 10.48)  =  5.97%
+```
+
+so **below ~6% reuse, swapping is a net loss** and recomputation is cheaper. Sweeping the workload's
+locality puts the crossover where the arithmetic predicts:
+
+| Workload locality | Blocks evicted | Read back | Reuse | Net cost, swap | Net cost, drop | Better |
+|---:|---:|---:|---:|---:|---:|:---|
+| 0.00 | 216 | 0 | 0.0% | 2.26 s | 0.00 s | drop |
+| 0.05 | 222 | 6 | 2.7% | 1.83 s | 0.56 s | drop |
+| 0.10 | 240 | 24 | 10.0% | 0.53 s | 2.23 s | **swap** |
+| 0.25 | 240 | 48 | 20.0% | −1.59 s | 4.91 s | swap |
+| 0.50 | 240 | 120 | 50.0% | −10.34 s | 15.62 s | swap |
+| 0.90 | 240 | 222 | 92.5% | −28.84 s | 37.67 s | swap |
+
+(Net cost is negative where swapping *saves* time relative to always recomputing.) The flip happens
+between 2.7% and 10.0% reuse — consistent with the derived 6.0%. The end-to-end pipeline run lands
+at **13.5% reuse** (10 of 74 migrated blocks), i.e. on the justified side, but only by ~2×; a
+workload with weaker locality would make the same policy a net loss. That is the honest reading:
+the policy is worth running *for this trace*, and the instrument to check it now ships.
+
+In a simulated three-tier trace the GPU absorbs 97.8% of accesses with zero misses, but the trace is
 synthetic (each request looks back two blocks, then revives its earliest block on resume), so that
 hit rate characterizes the access pattern, not production traffic.
 
@@ -337,11 +395,43 @@ are far below what a synthetic corpus suggests. Calibrating on real output at 12
 
 **A threshold calibrated on one model does not transfer to another.** 0.02 is the best
 zero-false-positive point for the 1.5B and flags every healthy 7B sample. The healthy baseline
-itself moves with the model (0.016 → 0.044), so the metric's absolute scale is a property of the
-model and prompt distribution rather than a constant. The band that holds across both models is
-**0.05–0.10**; the shipped 0.25 behaves identically on both, at 33% recall. The practical reading
-is that calibration is per-deployment, and the repository ships the calibrator rather than a
-universal number.
+itself moves with the model (P50 0.006 → 0.027, a factor of **4.5×**), so the metric's absolute
+scale is a property of the model and prompt distribution rather than a constant. The band that
+holds across both models is **0.05–0.10**; the shipped 0.25 behaves identically on both, at 33%
+recall.
+
+**Normalising by the model's own baseline fixes the portability of the false-positive side.**
+Rather than an absolute threshold, trigger when
+
+```
+repeat_score  >  k × healthy_baseline(model)      (baseline = that model's healthy-group P50)
+```
+
+Sweeping `k` over the same two calibration sets: at **k = 3** both models give **0% false
+positives**, with detection **75% (1.5B) / 50% (7B)** — against 75% / *100% false positives* for the
+best absolute threshold. Every `k` from 3 to 25 is zero-false-positive on both models, whereas no
+single absolute threshold is. So the specific complaint ("0.02 becomes 100% false positives on the
+7B") is addressed by a one-line change plus one calibration run:
+
+| k (relative) | 1.5B threshold | 1.5B FP | 1.5B detection | 7B threshold | 7B FP | 7B detection |
+|---:|---:|---:|---:|---:|---:|---:|
+| 2 | 0.012 | 50% | 83% | 0.054 | 0% | 67% |
+| **3** | **0.018** | **0%** | **75%** | **0.081** | **0%** | **50%** |
+| 5 | 0.030 | 0% | 50% | 0.135 | 0% | 42% |
+| 10 | 0.060 | 0% | 42% | 0.270 | 0% | 33% |
+
+What this does **not** fix, and what the reviewer is right about: the score is still a *character
+4-gram* statistic. It detects **literal** repetition; semantic drift — text that stays fluent and
+non-repetitive but wanders off the topic, or contradicts itself — is invisible to it at any
+threshold. Catching that needs a semantic criterion (semantic entropy over sampled continuations
+with bidirectional entailment, or an entailment/consistency check), which requires an NLI model and
+is a different order of work than a counting statistic. The honest position is that this monitor
+covers the *repetition* failure mode well, is now portable across models on the false-positive side,
+and does **not** cover semantic degeneration at all — it should be deployed alongside a semantic
+check, not instead of one.
+
+Raw data: `docs/results/quality_relative_threshold.json`; scan:
+`loi/taskflow/experiments/relative_threshold_scan.py`.
 
 ---
 
@@ -379,11 +469,24 @@ central scheduling claim verified against a real engine rather than left as a si
 - **No successful end-to-end same-host disaggregation** (§5.3.3), so the ~292× link-cost span is
   established but its consequence for an actual split deployment is inferred from the measured
   interleave bounds (1.00×/3.41×) rather than observed directly.
+- **No NVLink measurement.** The measurement host exposes two A800s over a PCIe switch with all
+  NVLink links inactive, so NVLink could not be exercised. The PCIe number is a conservative stand-in
+  (NVLink would be faster), but "not measured here" is not "measured to be smaller". A multi-node
+  InfiniBand/RoCE fabric is likewise unmeasured, and that is where small-transfer latency — not bulk
+  bandwidth — is the binding constraint.
 - **The inter-node link was measured over a public SSH gateway**, one provider, one day. It bounds
   transfer cost from above for that topology; it is not a property of KV transfer in general.
+- **Swap economics rest on one trace family.** The reuse-rate instrument and the 6.0% break-even are
+  derived from measured transfer and prefill costs, but the reuse rates themselves come from a
+  synthetic locality sweep; the end-to-end pipeline's 13.5% is a single workload. Real traffic has
+  temporal structure (session resumption, tool-call round trips) that this sweep does not model, so
+  the *instrument* is the deliverable and the *number* is a starting point.
 - **Quality calibration** used 1200-token segments, 4 Chinese creative-writing prompts, and
-  induced rather than organic degeneration. Semantic drift without repetition is invisible to the
-  metric and would need a semantic criterion.
+  induced rather than organic degeneration. **Semantic degeneration — drift that stays fluent and
+  non-repetitive — is invisible to a character 4-gram statistic at any threshold** and needs a
+  semantic criterion (e.g. semantic entropy with bidirectional entailment). The relative-threshold
+  result in §5.6 fixes *portability across models*, not *coverage of failure modes*; the two
+  problems are independent and only the first is solved here.
 - **The simulator models scheduling, not kernels.** Its absolute latencies are properties of its
   model; only relative comparisons under identical assumptions carry over, which is precisely what
   §5.2 tests.
@@ -405,11 +508,12 @@ Everything in this paper is regenerable from the repository:
 | Drift guard | `scripts/check_results_drift.py` (fails CI on mismatch) |
 | Hardware calibration (§5.4) | `loi/prefill_decode/experiments/profile_real_gpu.py` → `docs/results/gpu_profile.json` |
 | Interleave bounds | `loi/prefill_decode/experiments/measure_overlap_streams.py` → `docs/results/overlap_streams.json` |
-| Link costs (§5.3) | `measure_p2p_kv_transfer.py`, `measure_crossnode_link.py` → `p2p_kv_transfer.json`, `crossnode_link.json` |
+| Link costs (§5.3) | `measure_p2p_kv_transfer.py` (`--sweep`), `measure_crossnode_link.py` → `p2p_kv_transfer.json`, `p2p_kv_transfer_sweep.json`, `crossnode_link.json` |
 | Engine comparison (§5.2) | `loi/scheduler/benchmarks/compare_engine_scheduling.py` → `docs/results/engine_variance.json` |
-| Quality calibration (§5.6) | `loi/taskflow/experiments/calibrate_quality_threshold.py` → `quality_threshold{,_7b}.json` |
+| Quality calibration (§5.6) | `calibrate_quality_threshold.py` → `quality_threshold{,_7b}.json`; `relative_threshold_scan.py` → `quality_relative_threshold.json` |
+| Swap economics (§5.5) | `loi/kv/experiments/measure_swap_reuse.py` → `swap_reuse.json` |
 
-Test suite: `python -m pytest` → **45 passed**. Every table in the README is tagged *simulated*,
+Test suite: `python -m pytest` → **53 passed**. Every table in the README is tagged *simulated*,
 *analytic*, *measured*, or *executed*, and the repository ships no number whose provenance is
 unstated.
 

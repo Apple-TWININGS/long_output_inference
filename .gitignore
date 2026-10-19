@@ -8,3 +8,7 @@ venv/
 
 # 实验结果（docs/results/）是刻意提交的：README / docs 里的数字引用它们，
 # 删掉就没法追溯"文档里的数字是哪次实验跑出来的"。
+
+# 本地保存的被引论文 PDF（见 Ref/README.md）：第三方 PDF 版权归出版方，
+# 也不该把 12 MB 二进制塞进历史。用 Ref/fetch.sh 重新下载，或按文献表的 DOI 自取。
+Ref/*.pdf

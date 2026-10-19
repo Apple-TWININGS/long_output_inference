@@ -1,0 +1,85 @@
+{
+  "block_mib": 128.0,
+  "block_tokens": 1024,
+  "costs_s": {
+    "c_out": 0.01048,
+    "c_in": 0.01048,
+    "c_recompute": 0.09298
+  },
+  "source": "c_out/c_in from docs/results/p2p_kv_transfer.json (host-staged 12215 MiB/s); c_recompute from measured prefill 186.0 ms / 2048 tokens",
+  "breakeven_reuse_rate": 0.0597,
+  "runs": [
+    {
+      "locality": 0.0,
+      "swapped_out_gpu": 216,
+      "distinct_evicted": 216,
+      "distinct_refetched": 0,
+      "reuse_rate": 0.0,
+      "hit_rate": 0.0,
+      "net_cost_swap_s": 2.2634,
+      "net_cost_drop_s": 0.0,
+      "swap_is_better": false,
+      "saving_vs_drop_s": -2.2634
+    },
+    {
+      "locality": 0.05,
+      "swapped_out_gpu": 222,
+      "distinct_evicted": 222,
+      "distinct_refetched": 6,
+      "reuse_rate": 0.027,
+      "hit_rate": 1.0,
+      "net_cost_swap_s": 1.8318,
+      "net_cost_drop_s": 0.5573,
+      "swap_is_better": false,
+      "saving_vs_drop_s": -1.2745
+    },
+    {
+      "locality": 0.1,
+      "swapped_out_gpu": 240,
+      "distinct_evicted": 240,
+      "distinct_refetched": 24,
+      "reuse_rate": 0.1,
+      "hit_rate": 1.0,
+      "net_cost_swap_s": 0.5349,
+      "net_cost_drop_s": 2.2315,
+      "swap_is_better": true,
+      "saving_vs_drop_s": 1.6966
+    },
+    {
+      "locality": 0.25,
+      "swapped_out_gpu": 264,
+      "distinct_evicted": 240,
+      "distinct_refetched": 48,
+      "reuse_rate": 0.2,
+      "hit_rate": 1.0,
+      "net_cost_swap_s": -1.5896,
+      "net_cost_drop_s": 4.9093,
+      "swap_is_better": true,
+      "saving_vs_drop_s": 6.4989
+    },
+    {
+      "locality": 0.5,
+      "swapped_out_gpu": 336,
+      "distinct_evicted": 240,
+      "distinct_refetched": 120,
+      "reuse_rate": 0.5,
+      "hit_rate": 1.0,
+      "net_cost_swap_s": -10.3391,
+      "net_cost_drop_s": 15.6205,
+      "swap_is_better": true,
+      "saving_vs_drop_s": 25.9596
+    },
+    {
+      "locality": 0.9,
+      "swapped_out_gpu": 438,
+      "distinct_evicted": 240,
+      "distinct_refetched": 222,
+      "reuse_rate": 0.925,
+      "hit_rate": 1.0,
+      "net_cost_swap_s": -28.8352,
+      "net_cost_drop_s": 37.6705,
+      "swap_is_better": true,
+      "saving_vs_drop_s": 66.5057
+    }
+  ]
+}

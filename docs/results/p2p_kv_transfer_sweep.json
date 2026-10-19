@@ -1,0 +1,69 @@
+{
+  "gpu0": "NVIDIA A800 80GB PCIe",
+  "gpu1": "NVIDIA A800 80GB PCIe",
+  "peer_0_to_1": true,
+  "topology_note": "PCIe switch (PXB); NVLink inactive on this host — NVLink could not be measured, and would be faster",
+  "sweep": [
+    {
+      "mib": 1,
+      "median_ms": 0.059,
+      "mib_s": 16906.1,
+      "gb_s": 16.51,
+      "one_gib_s": 0.0606
+    },
+    {
+      "mib": 4,
+      "median_ms": 0.184,
+      "mib_s": 21772.5,
+      "gb_s": 21.26,
+      "one_gib_s": 0.047
+    },
+    {
+      "mib": 16,
+      "median_ms": 0.683,
+      "mib_s": 23426.7,
+      "gb_s": 22.88,
+      "one_gib_s": 0.0437
+    },
+    {
+      "mib": 64,
+      "median_ms": 2.679,
+      "mib_s": 23893.8,
+      "gb_s": 23.33,
+      "one_gib_s": 0.0429
+    },
+    {
+      "mib": 128,
+      "median_ms": 5.34,
+      "mib_s": 23970.2,
+      "gb_s": 23.41,
+      "one_gib_s": 0.0427
+    },
+    {
+      "mib": 256,
+      "median_ms": 10.662,
+      "mib_s": 24010.0,
+      "gb_s": 23.45,
+      "one_gib_s": 0.0426
+    },
+    {
+      "mib": 512,
+      "median_ms": 21.306,
+      "mib_s": 24030.4,
+      "gb_s": 23.47,
+      "one_gib_s": 0.0426
+    },
+    {
+      "mib": 1024,
+      "median_ms": 42.599,
+      "mib_s": 24037.9,
+      "gb_s": 23.47,
+      "one_gib_s": 0.0426
+    }
+  ],
+  "saturated_mib_s": 24026.1,
+  "small_payload_ms": 0.121,
+  "one_gib_s": 0.0426,
+  "fraction_of_decode": 0.000246,
+  "speedup_vs_public_gateway": 292.6
+}

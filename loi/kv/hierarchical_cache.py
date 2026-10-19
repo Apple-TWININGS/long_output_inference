@@ -69,37 +69,55 @@ class HierarchicalCache:
         self.hits = {"gpu": 0, "cpu": 0, "disk": 0}
         self.misses = 0
         self.dropped_mb = 0.0                  # 连磁盘都放不下、被丢弃的量
+        # 换出/回读计数：判断 swap 是否值得，必须知道被换出的块后来有没有被读回来。
+        # 只有命中率是不够的 —— 一个块可能被换出后再也没人碰，这次搬迁就是纯开销。
+        #
+        # 两种口径，用途不同：
+        #   swapped_out / revived       —— **事件**计数，反映搬迁次数（下层的往返也要算）
+        #   _evicted_keys / _refetched_keys —— **块身份**口径，回答审稿人真正会问的那个
+        #       问题："被挤出 GPU 的块里，有多少后来再也没被读回？"
+        # 分层的复用率会被逐级下沉稀释（块 GPU→CPU→磁盘，从磁盘读回时不进 revived["cpu"]），
+        # 因此结论必须看按块身份的 overall 复用率。
+        self.swapped_out = {"gpu": 0, "cpu": 0}
+        self.revived = {"cpu": 0, "disk": 0}
+        self._evicted_keys: set[str] = set()
+        self._refetched_keys: set[str] = set()
 
     # ---------- 写入 ----------
+    def _cascade(self, deeper: list, src_tier: str) -> list:
+        """把 src_tier 逐出的块向下迁移一级，统计换出数，返回落到磁盘的块。
+
+        src_tier == "gpu"  -> 迁到 CPU（计为 gpu 换出）
+        src_tier == "cpu"  -> 迁到 磁盘（计为 cpu 换出）
+        """
+        if src_tier == "gpu":
+            self.swapped_out["gpu"] += len(deeper)
+            self._evicted_keys.update(b.key for b in deeper)
+            deeper2 = []
+            for b in deeper:
+                b.tier = "cpu"
+                deeper2.extend(self.cpu.put(b))
+            return self._cascade(deeper2, "cpu")
+        self.swapped_out["cpu"] += len(deeper)
+        to_disk = []
+        for db in deeper:
+            db.tier = "disk"
+            to_disk.append(db)
+            overflow = self.disk.put(db)
+            for ob in overflow:
+                self.dropped_mb += ob.size_mb   # 三级都装不下 → 丢弃
+        return to_disk
+
     def store(self, block: KVBlock) -> list:
         """从 GPU 层开始存储，溢出自动向下一级迁移。返回最终落到磁盘的块。"""
         block.tier = "gpu"
-        to_disk = []
-        deeper = self.gpu.put(block)
-        for b in deeper:
-            b.tier = "cpu"
-            deeper2 = self.cpu.put(b)
-            for db in deeper2:
-                db.tier = "disk"
-                to_disk.append(db)
-                overflow = self.disk.put(db)
-                for ob in overflow:
-                    self.dropped_mb += ob.size_mb   # 三级都装不下 → 丢弃
-        return to_disk
+        return self._cascade(self.gpu.put(block), "gpu")
 
     # ---------- 读取 ----------
     def _promote_to_gpu(self, block: KVBlock) -> None:
         """把命中的块回填 GPU，级联的逐出照常向下迁移（修复 2）。"""
         block.tier = "gpu"
-        deeper = self.gpu.put(block)
-        for b in deeper:
-            b.tier = "cpu"
-            deeper2 = self.cpu.put(b)
-            for db in deeper2:
-                db.tier = "disk"
-                overflow = self.disk.put(db)
-                for ob in overflow:
-                    self.dropped_mb += ob.size_mb
+        self._cascade(self.gpu.put(block), "gpu")
 
     def fetch(self, key: str) -> KVBlock | None:
         """按 GPU→CPU→磁盘 查找；命中后把块**回填到 GPU**（LRU 语义）。"""
@@ -111,6 +129,8 @@ class HierarchicalCache:
             b = getattr(self, tier_name).get(key)
             if b is not None:
                 self.hits[tier_name] += 1
+                self.revived[tier_name] += 1     # 被换出后又真的读回来了
+                self._refetched_keys.add(key)
                 self._promote_to_gpu(b)
                 return b
         self.misses += 1
@@ -124,6 +144,19 @@ class HierarchicalCache:
         total = self.total_hits() + self.misses
         return (self.total_hits() / total) if total else 0.0
 
+    def reuse_rate(self) -> float | None:
+        """**按块身份**的复用率：被挤出 GPU 的块里，后来被读回的占比。
+
+        这是 swap 策略的唯一经济性依据：换出后大量不回读，搬迁就是纯负优化。
+        None 表示没有块被挤出过（无定义，不是 0）。
+
+        注意别用"分层"口径去算这个数：块会 GPU→CPU→磁盘逐级下沉，从磁盘读回时
+        并不计入 revived["cpu"]，按层相除会得到被稀释甚至非单调的结果。
+        """
+        if not self._evicted_keys:
+            return None
+        return len(self._refetched_keys & self._evicted_keys) / len(self._evicted_keys)
+
     def stats(self) -> dict:
         return {
             "gpu_used_mb": round(self.gpu.used, 1),
@@ -136,4 +169,10 @@ class HierarchicalCache:
             "misses": self.misses,
             "hit_rate": round(self.hit_rate(), 3),
             "dropped_mb": round(self.dropped_mb, 1),
+            "swapped_out": dict(self.swapped_out),
+            "revived": dict(self.revived),
+            "distinct_evicted": len(self._evicted_keys),
+            "distinct_refetched": len(self._refetched_keys & self._evicted_keys),
+            "reuse_rate": (None if self.reuse_rate() is None
+                           else round(self.reuse_rate(), 3)),
         }

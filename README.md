@@ -17,7 +17,7 @@
 
 **Status.** *Measured* on real hardware: the A800 decode/prefill/overlap calibration (§3.5), the KV-transfer cost on two topologies — PCIe P2P and a public gateway (§3.3), the quality-threshold calibration on 1.5B and 7B models (§3.7), and the **real-engine scheduling comparison on vLLM** (§3.1b). *Simulated*, deterministically and with fixed seeds: scheduling tail latency and starvation (§3.1–§3.2), the disaggregation latency table (§3.3), KV capacity/cache (§3.4), and the end-to-end pipeline (§3.8). §6 restates this per table.
 
-**Evidence.** **45 regression tests** (`python -m pytest` → `45 passed`); every simulated table regenerates from `scripts/run_all_experiments.py` into `docs/results/experiment_results.json`; and a CI guard (`scripts/check_results_drift.py`, §4) fails the build when a documented number stops matching what the code produces.
+**Evidence.** **53 regression tests** (`python -m pytest` → `53 passed`); every simulated table regenerates from `scripts/run_all_experiments.py` into `docs/results/experiment_results.json`; and a CI guard (`scripts/check_results_drift.py`, §4) fails the build when a documented number stops matching what the code produces.
 
 ---
 
@@ -28,8 +28,8 @@
 | 01 | Built four selectable scheduler policies (v1 FCFS → v2 long-output-aware → v3 aging priority → v4 dynamic rebalancing) on a virtual-clock simulator with a reproducible workload generator | Short-request P99 **209.9 s → 102.4 s** (**−51.2%**); shortest-remaining-first alone cannot bound long-request wait — v2 completes **0/2** long requests — which is why v3 exists | `loi/scheduler/` |
 | 02 | Chunk-size tuning, interleaving-penalty analysis and real-GPU calibration for chunked prefilling and prefill/decode disaggregation | Serializing a 512-token chunk prefill into the decode step costs **3.41×**; an independent CUDA stream costs **1.00×**; decode is **99.9%** of end-to-end latency | `loi/prefill_decode/` |
 | 03 | Long-context attention-kernel selection plus kernel-degradation detection | Eager attention vs SDPA: **3.09×** at batch 8, ctx 4096 | `loi/kernel/` |
-| 04 | Outline-then-expand task flow, checkpoint/resume, length estimation, and a quality monitor calibrated on two model sizes | The shipped 0.25 threshold detects **33%**; the band that holds across both models is **0.05–0.10**; 0.02 flags **100%** of healthy 7B samples | `loi/taskflow/` |
-| 05 | Analytic KV math plus a three-tier cache, paged recycling, budget watermark and swap/eviction policy | **128 KiB**/token → **1.0 GiB** at 8K → **72** concurrent requests per 80 GB GPU; GPU absorbs **97.8%** of accesses with zero misses | `loi/kv/` |
+| 04 | Outline-then-expand task flow, checkpoint/resume, length estimation, and a quality monitor calibrated on two model sizes | The shipped 0.25 threshold detects **33%**; 0.02 flags **100%** of healthy 7B samples, but a **relative** threshold at **3× the model's own healthy baseline** gives **0% false positives on both** with 75%/50% detection | `loi/taskflow/` |
+| 05 | Analytic KV math plus a three-tier cache, paged recycling, budget watermark and swap/eviction policy | **128 KiB**/token → **1.0 GiB** at 8K → **72** concurrent requests per 80 GB GPU; GPU absorbs **97.8%** of accesses with zero misses; swap pays off only above **6.0%** reuse of evicted blocks (pipeline measures **13.5%**) | `loi/kv/` |
 | 06 | End-to-end pipeline wiring all six layers | **7534** tokens generated (**92%** of target), **5** checkpoints, three-tier cache 512 MiB GPU / 640 MiB CPU | `loi/integration/` |
 
 ### The problem in one table
@@ -265,6 +265,21 @@ Measured with `measure_p2p_kv_transfer.py` (intra-host) and `measure_crossnode_l
 `docs/results/crossnode_link.json`. The cipher control on the inter-node run showed the
 public-gateway link, not SSH encryption, is the constraint there.
 
+One number invites "that's a cherry-picked size", so the intra-host path is swept from
+1 MiB to 1 GiB (`--sweep`). It saturates at **24,026 MiB/s** for payloads ≥256 MiB, and
+**even at 1 MiB it is 206× the inter-node path** — the conclusion does not depend on the size:
+
+| Payload | 1 MiB | 4 MiB | 16 MiB | 64 MiB | 256 MiB | 1 GiB |
+|:---|---:|---:|---:|---:|---:|---:|
+| MiB/s | 16,906 | 21,772 | 23,427 | 23,894 | 24,010 | 24,038 |
+| × public gateway | **206×** | 265× | 285× | 291× | 292× | 293× |
+
+**NVLink is not measured, and the gap has a known sign.** These two A800s sit behind a PCIe
+switch with all NVLink links inactive, so no NVLink figure is claimed. NVLink is faster than
+PCIe, so "intra-host transfer is negligible" holds *a fortiori* — the PCIe number is the
+conservative stand-in. What stays unmeasured is a multi-node InfiniBand/RoCE fabric, where the
+constraint is the latency of many small transfers rather than bulk bandwidth.
+
 **The engineering consequence is that "is disaggregation worth it?" is a question about
 topology plus engine, not a constant:**
 
@@ -298,6 +313,24 @@ absorbs **97.8%** of accesses, 74 blocks migrate to host memory, and there are z
 misses. The trace is synthetic (each request looks back two blocks, then revives its
 earliest block on resume), so read the hit rate as a property of that access pattern, not
 of real traffic.
+
+**Is the swap policy worth running at all?** A hit rate cannot answer that — a block pushed
+out of the GPU may never be touched again, in which case the migration was pure overhead. The
+decisive quantity is the **reuse rate of swapped-out blocks**, now instrumented by block
+identity (per-tier arithmetic is diluted as blocks cascade GPU→CPU→disk and gives
+non-monotonic, therefore wrong, numbers). With the measured costs — 10.48 ms to move a 128 MiB
+block over the host path, 92.98 ms to recompute its 1024 tokens of prefill — swapping beats
+drop-and-recompute only above
+
+```
+r*  =  c_out / (2·c_recompute − c_in)  =  10.48 / (2·92.98 − 10.48)  =  5.97%
+```
+
+A locality sweep puts the flip exactly where the arithmetic says (drop wins at 2.7% reuse,
+swap wins at 10.0%). The end-to-end pipeline lands at **13.5% reuse** (10 of 74 migrated
+blocks) — justified, but only by ~2×, so a workload with weaker locality would make the same
+policy a net loss. `loi/kv/experiments/measure_swap_reuse.py` prints the break-even and the
+per-workload verdict.
 
 ### 3.5 Real-hardware calibration — A800 80 GB *(measured)*
 
@@ -385,12 +418,31 @@ The monitor's score counts *character* 4-grams, so absolute values on real Chine
 output are two orders of magnitude below what a synthetic corpus suggests. The more useful
 result is the second column pair: **a threshold calibrated on one model does not transfer to
 another.** 0.02 is the best zero-false-positive point for the 1.5B and flags *every* healthy
-7B sample — a **100%** false-positive rate at that threshold. The band that holds across both
-models is **0.05–0.10** — zero false positives on both, catching 50–67% of the degenerate
-set, versus **33%** for the **0.25** default.
+7B sample — a **100%** false-positive rate at that threshold. The healthy baseline itself moves
+4.5× between the two models (P50 0.006 → 0.027), so no single absolute number can work.
 
-`loi/taskflow/experiments/calibrate_quality_threshold.py` runs this calibration against your
-own model and corpus and prints both the recommended threshold and the transfer check.
+**Normalising by the model's own baseline fixes the portability of the false-positive side.**
+Trigger on `repeat_score > k × healthy_baseline(model)` instead of an absolute value:
+
+| k (relative) | 1.5B threshold | 1.5B FP | 1.5B detection | 7B threshold | 7B FP | 7B detection |
+|---:|---:|---:|---:|---:|---:|---:|
+| 2 | 0.012 | 50% | 83% | 0.054 | 0% | 67% |
+| **3** | **0.018** | **0%** | **75%** | **0.081** | **0%** | **50%** |
+| 5 | 0.030 | 0% | 50% | 0.135 | 0% | 42% |
+| 10 | 0.060 | 0% | 42% | 0.270 | 0% | 33% |
+
+At **k = 3** both models give 0% false positives with 75%/50% detection — versus 75% detection
+*and 100% false positives* for the best absolute threshold. Every k from 3 to 25 is
+zero-false-positive on both models; no single absolute threshold is.
+
+**What this does not fix:** the score is still a *character* statistic. It catches **literal**
+repetition; semantic drift — fluent, non-repetitive text that wanders off topic — is invisible
+to it at any threshold and needs a semantic criterion (semantic entropy over sampled
+continuations with bidirectional entailment). The relative threshold fixes *portability*, not
+*coverage*; deploy this alongside a semantic check, not instead of one.
+
+`loi/taskflow/experiments/calibrate_quality_threshold.py` runs the calibration against your
+own model and corpus; `relative_threshold_scan.py` checks whether the relative form transfers.
 
 ### 3.8 End-to-end pipeline *(executed, mock LLM)*
 

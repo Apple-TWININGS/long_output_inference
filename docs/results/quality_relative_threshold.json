@@ -1,0 +1,119 @@
+{
+  "question": "repeat_score 的绝对阈值不可跨模型；相对阈值是否可移植？",
+  "baseline_definition": "该模型自己健康组的 repeat_score P50",
+  "baselines": {
+    "1.5B": 0.006,
+    "7B": 0.027,
+    "ratio_7b_over_1_5b": 4.5
+  },
+  "scan_1_5b": [
+    {
+      "multiplier": 2,
+      "threshold": 0.012,
+      "fp_rate": 0.5,
+      "detection": 0.833
+    },
+    {
+      "multiplier": 3,
+      "threshold": 0.018,
+      "fp_rate": 0.0,
+      "detection": 0.75
+    },
+    {
+      "multiplier": 5,
+      "threshold": 0.03,
+      "fp_rate": 0.0,
+      "detection": 0.5
+    },
+    {
+      "multiplier": 8,
+      "threshold": 0.048,
+      "fp_rate": 0.0,
+      "detection": 0.5
+    },
+    {
+      "multiplier": 10,
+      "threshold": 0.06,
+      "fp_rate": 0.0,
+      "detection": 0.417
+    },
+    {
+      "multiplier": 15,
+      "threshold": 0.09,
+      "fp_rate": 0.0,
+      "detection": 0.417
+    },
+    {
+      "multiplier": 20,
+      "threshold": 0.12,
+      "fp_rate": 0.0,
+      "detection": 0.417
+    },
+    {
+      "multiplier": 25,
+      "threshold": 0.15,
+      "fp_rate": 0.0,
+      "detection": 0.417
+    }
+  ],
+  "scan_7b": [
+    {
+      "multiplier": 2,
+      "threshold": 0.054,
+      "fp_rate": 0.0,
+      "detection": 0.667
+    },
+    {
+      "multiplier": 3,
+      "threshold": 0.081,
+      "fp_rate": 0.0,
+      "detection": 0.5
+    },
+    {
+      "multiplier": 5,
+      "threshold": 0.135,
+      "fp_rate": 0.0,
+      "detection": 0.417
+    },
+    {
+      "multiplier": 8,
+      "threshold": 0.216,
+      "fp_rate": 0.0,
+      "detection": 0.333
+    },
+    {
+      "multiplier": 10,
+      "threshold": 0.27,
+      "fp_rate": 0.0,
+      "detection": 0.333
+    },
+    {
+      "multiplier": 15,
+      "threshold": 0.405,
+      "fp_rate": 0.0,
+      "detection": 0.333
+    },
+    {
+      "multiplier": 20,
+      "threshold": 0.54,
+      "fp_rate": 0.0,
+      "detection": 0.333
+    },
+    {
+      "multiplier": 25,
+      "threshold": 0.675,
+      "fp_rate": 0.0,
+      "detection": 0.333
+    }
+  ],
+  "multipliers_with_zero_fp_on_both": [
+    3,
+    5,
+    8,
+    10,
+    15,
+    20,
+    25
+  ],
+  "caveat": "仍是字符 4-gram 口径；语义漂移（不重复但跑题）看不见，那需要语义熵一类的判据，不在本次测量范围内。"
+}

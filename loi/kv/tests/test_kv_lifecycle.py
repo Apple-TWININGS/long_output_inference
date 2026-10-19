@@ -151,6 +151,77 @@ def test_kv_math_formula():
           {r["model"]: r["kv_gb_at_8k"] for r in rows})
 
 
+def test_reuse_rate_counts_blocks_not_events():
+    """
+    复用率必须按**块身份**统计，不能按分层事件相除。
+
+    反例（曾踩过）：块会被 GPU→CPU→磁盘逐级下沉，从磁盘读回时并不计入
+    revived["cpu"]，于是"revived[cpu] / swapped_out[gpu]" 会被稀释，甚至会随
+    局部性上升而**下降**（实测出现过 0.25→6.8%、0.50→0.3% 的非单调结果）。
+    """
+    cache = HierarchicalCache(gpu_mb=2 * 128, cpu_mb=8 * 128, disk_mb=32 * 128)
+    for i in range(10):
+        cache.store(KVBlock(key=f"b{i}", size_mb=128))
+    st = cache.stats()
+    assert st["distinct_evicted"] == 8, st          # GPU 只装得下 2 块
+    assert st["reuse_rate"] == 0.0                  # 一块都没读回
+    # 读回 3 个被挤出的块
+    for i in (0, 1, 2):
+        assert cache.fetch(f"b{i}") is not None
+    st = cache.stats()
+    assert st["distinct_refetched"] == 3
+    # 注意：把块晋升回 GPU 会再挤出原来驻留的块，分母也会变大——
+    # 所以断言恒等式而不是某个写死的分数。
+    assert st["distinct_evicted"] >= 8, st
+    assert abs(st["reuse_rate"] - 3 / st["distinct_evicted"]) < 1e-9, st
+    # 读一个从未被挤出、且仍在 GPU 里的块，不应抬高复用率
+    cached_keys = set(KVBlock(key=k).key for k in cache.gpu.keys())
+    before = cache.stats()
+    for k in cached_keys:
+        cache.fetch(k)
+    assert cache.stats()["distinct_refetched"] == before["distinct_refetched"]
+    print("[PASS] test_reuse_rate_counts_blocks_not_events", st["reuse_rate"])
+
+
+def test_reuse_rate_undefined_when_nothing_evicted():
+    cache = HierarchicalCache(gpu_mb=64 * 128, cpu_mb=64 * 128)
+    cache.store(KVBlock(key="only", size_mb=128))
+    assert cache.stats()["reuse_rate"] is None      # 无换出 → 无定义，不是 0
+    assert cache.stats()["distinct_evicted"] == 0
+    print("[PASS] test_reuse_rate_undefined_when_nothing_evicted")
+
+
+def test_swap_breakeven_matches_documented_arithmetic():
+    """
+    盈亏平衡复用率 r* = c_out / (2·c_recompute − c_in)。
+
+    这个数决定 swap 策略是正优化还是负优化，所以用文档里发布的实测值把它钉住。
+    """
+    msr = importlib.import_module("loi.kv.experiments.measure_swap_reuse")
+    r_star = msr.breakeven_reuse()
+    # 实测：c_out=c_in=128 MiB / 12215 MiB/s ≈ 10.48 ms，c_recompute=1024×0.0908 ≈ 92.98 ms
+    assert abs(msr.C_OUT_S - 128.0 / 12215.0) < 1e-12
+    assert abs(msr.C_RECOMPUTE_S - 1024 * 0.0908 / 1000.0) < 1e-12
+    assert 0.055 < r_star < 0.065, r_star          # ≈ 5.97%
+    # 复用率在 r* 上下应给出相反的结论
+    lo = msr.simulate(0.05)                        # 实测复用 2.7% < r*
+    hi = msr.simulate(0.25)                        # 实测复用 20%  > r*
+    assert lo["reuse_rate"] < r_star < hi["reuse_rate"]
+    assert lo["swap_is_better"] is False
+    assert hi["swap_is_better"] is True
+    print("[PASS] test_swap_breakeven_matches_documented_arithmetic",
+          f"r*={r_star:.2%}")
+
+
+def test_reuse_rate_is_monotonic_in_locality():
+    """复用率必须随局部性单调上升 —— 非单调说明口径又算错了。"""
+    msr = importlib.import_module("loi.kv.experiments.measure_swap_reuse")
+    rates = [msr.simulate(loc)["reuse_rate"] for loc in (0.0, 0.10, 0.25, 0.50, 0.90)]
+    assert rates == sorted(rates), rates
+    assert rates[0] <= 0.01 and rates[-1] > 0.85, rates
+    print("[PASS] test_reuse_rate_is_monotonic_in_locality", rates)
+
+
 if __name__ == "__main__":
     test_tier_put_does_not_double_count()
     test_three_tier_migration()
@@ -160,3 +231,7 @@ if __name__ == "__main__":
     test_dsa_eviction_prefers_distant_low_attention()
     test_budget_enforcer()
     test_kv_math_formula()
+    test_reuse_rate_counts_blocks_not_events()
+    test_reuse_rate_undefined_when_nothing_evicted()
+    test_swap_breakeven_matches_documented_arithmetic()
+    test_reuse_rate_is_monotonic_in_locality()
