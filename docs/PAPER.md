@@ -1,0 +1,439 @@
+# Serving Long-Output Generation: Scheduling, Prefill/Decode Decoupling, and KV Lifecycle Management
+
+**A measurement-driven systems study of the 2048-in / 8192-out workload**
+
+---
+
+## Abstract
+
+Long-output generation — the 2048-token-prompt / 8192-token-completion workload behind
+novel writing, long reports, and long-horizon agent answers — breaks the assumptions that
+continuous-batching serving systems were tuned for. We quantify four ways the workload changes
+shape and show that the standard mitigation (add capacity) is the wrong one. Our measurements
+on an NVIDIA A800 80 GB establish three facts. First, **decode is 99.9% of end-to-end latency**:
+prefill of a 2048-token prompt costs 186.0 ms while its 8192-step decode costs ~173.5 s, so
+every optimization must target decode. Second, **decode step latency is nearly flat in context
+length** — 21.18 ms at 2K context versus 21.20 ms at 8K — because at batch 1 the 16 GiB of
+weights dominate memory traffic and the 1 GiB of KV is noise; KV optimization therefore buys
+concurrency and capacity, not per-step latency. Third, **the cost of moving 1 GiB of KV across a
+deployment boundary spans ~300×** — 0.043 s over same-host PCIe peer-to-peer (23,979 MiB/s) versus
+12.5 s across a public network gateway (82.1 MiB/s) — so "is disaggregation worth it?" is a
+topology question, not a constant.
+
+We report both a deterministic simulator, in which four scheduler policies are compared under one
+workload definition on a virtual clock, and a **real-engine validation on vLLM 0.10.2** of the
+simulator's central claim. Prioritising short requests over long ones collapses short-request P99
+by **44.9%** (78.43 s → 43.21 s, mean of n=3) at a cost of **39.6%** on long-request P99 — the
+direction and rough magnitude the simulation predicted (−51.2% / +53.1%). We also report a
+negative result: a real same-host prefill/decode split did not run, because the in-tree NCCL
+connector of our engine version does not support two co-located ranks. All numbers, scripts, and
+raw JSON are in the repository; a CI guard fails the build when a documented number stops matching
+what the code produces.
+
+---
+
+## 1. Introduction
+
+Autoregressive serving systems are tuned for interactive chat: prompts of a few hundred tokens,
+completions of a few hundred more, and a latency budget of seconds. Long-output workloads violate
+each of those. A prompt is a bounded, one-shot cost; a completion is an unbounded, per-token cost.
+When the completion is 8192 tokens and the prompt is 2048, the token ratio is 4:1 but the
+wall-clock ratio is closer to **900:1**, because one of them runs 2048 parallel token positions
+once and the other runs a serial dependency chain 8192 times.
+
+This asymmetry has a specific structural consequence: **the scheduler, not the kernel, decides
+the tail.** A decode-only batch is latency-flat and easy to serve. The difficulty appears when
+prefill work must be interleaved into that steady decode cadence, and when requests of wildly
+different durations share one batch. A batch of short chat turns can be drained in arrival order
+with little harm. A batch containing one 8192-token request cannot: that request occupies a slot
+for thousands of iterations while everything behind it waits.
+
+We make four contributions:
+
+1. **A quantified problem statement** (§2) with the four structural changes long output imposes on
+   continuous batching, each measured rather than asserted.
+2. **Four selectable scheduling policies** (§3.1) compared under one workload definition and one
+   virtual clock, with the trade-off between short-request tail and long-request starvation made
+   explicit — including the finding that pure shortest-remaining-first *cannot* bound long-request
+   wait, which is why an aging policy exists.
+3. **A disaggregation cost model with measured link costs on two topologies** (§5.3), which
+   converts the usual "disaggregation is faster" claim into a decision rule that depends on where
+   the boundary actually is.
+4. **A real-engine validation** (§5.2) of the simulator's central scheduling claim on vLLM 0.10.2,
+   and an honest negative result on same-host disaggregation (§5.3.3).
+
+The design principle throughout is that a simulation is worth publishing only if (a) its
+parameters are calibrated against hardware and (b) its central claim is checked against a real
+system. We do both, and we label every figure in the accompanying README by provenance —
+*simulated*, *analytic*, *measured*, or *executed* — so a reader can tell which numbers are
+properties of a model and which are properties of a machine.
+
+---
+
+## 2. Problem statement
+
+We fix the workload: 2048-token prompt, 8192-token completion. Four properties change the shape
+of the serving problem. Each is stated with the measurement that establishes it.
+
+**P1 — Decode dominates: 99.9% of latency is decode.** Prefill of a 2048-token prompt processes
+all positions in parallel and completes in **186.0 ms**. The 8192-step decode serializes: at
+**21.18 ms** per step (batch 1, context 2048, P50), decode takes **~173.5 s**. The prompt is
+0.1% of the request's latency. Consequence: optimizations aimed at prefill — chunk size, kernel
+selection for long prompts — cannot move end-to-end time, and every credible lever acts on the
+decode loop's *cadence*.
+
+**P2 — Decode step latency is flat in context length.** Measured **21.18 ms** at context 2048 and
+**21.20 ms** at context 8192, a 0.1% difference. At batch 1 the model's weights (16 GiB for an 8B
+model in fp16) dominate memory traffic; the extra 1 GiB of KV for the longer context is noise.
+Consequence: KV-cache work does not improve per-step latency at low batch. It buys *concurrency
+and capacity*: a 8B-GQA model needs **128 KiB per token**, i.e. **1.0 GiB** for an 8192-token
+request, allowing **72 concurrent requests** in 80 GB at 90% utilization. Deploying for long
+output is therefore a capacity-planning problem before it is a latency problem.
+
+**P3 — Batching degrades decode non-linearly.** Batch 8 costs 23.03 ms per step (1.09× batch 1);
+batch 32 costs **42.96 ms** (2.03× batch 1). Consequence: increasing batch to hide prefill work
+costs decode latency that the long-output user immediately feels, so the usual throughput lever
+(raise concurrency) trades directly against the metric that matters.
+
+**P4 — Prefill/decode interleaving is the dominant interference.** Serializing a 512-token chunked
+prefill into the decode step grows that step from 21.18 ms to **72.23 ms — 3.41×**. Running the
+same prefill on an independent CUDA stream costs **21.29 ms — 1.00×**. Consequence: the penalty is
+a property of *how the engine schedules*, not of the hardware, and it spans a factor of 3.4×
+depending on implementation. This is the single largest controllable effect we found, and it is
+the reason prefill/decode disaggregation is worth discussing at all.
+
+Four problems, four replaceable components: a scheduler (§3.1), a prefill/decode decoupling layer
+(§3.2), a KV lifecycle manager (§3.3), and a long-horizon task/quality controller (§3.4).
+
+---
+
+## 3. Design
+
+Each component is independently replaceable; none requires the others. The repository keeps the
+analytical core dependency-free (no torch, no vLLM import) so that the models can be used and
+tested on any machine, with hardware-calibrated parameters as an opt-in path.
+
+### 3.1 Scheduling
+
+Four policies over one workload abstraction, all driven by a **virtual clock** (1 decode step =
+20 ms of simulated time) with fixed seeds, so results are byte-reproducible:
+
+- **v1 FCFS** — arrival order. Baseline.
+- **v2 Long-output-aware** — shortest-remaining-processing-time first. Minimizes average
+  completion time and crushes the short-request tail, but cannot bound long-request wait.
+- **v3 Aging priority** — v2 plus a per-request aging credit, forced admission when a wait exceeds
+  a threshold, and preemption (of the largest-KV request) when forced admission would breach the
+  KV hard cap.
+- **v4 Dynamic rebalancing** — demotes long requests out of the active set and rebalances the batch
+  as short requests drain.
+
+Two correctness properties are enforced and regression-tested: no request is ever silently dropped
+when KV admission fails (the queue is scanned and skipped, not popped), and forced admission never
+exceeds the KV hard cap.
+
+### 3.2 Prefill/decode decoupling
+
+The chunked-prefill cost model is affine in chunk size:
+
+```
+decode_step_ms(chunk) = base_decode_ms + k · chunk
+```
+
+with `base_decode_ms` and `k` calibrated per model shape and per GPU (§5.4). Given a per-step
+latency budget, the feasible chunk size is
+
+```
+chunk* = ⌊(budget − base_decode_ms) / k⌋
+```
+
+and the tuner reports `feasible=False` rather than returning an unreachable configuration. This
+matters more than it looks: with the shipped illustrative defaults (`base = 12.0 ms`, `k = 0.004`)
+a 25 ms budget admits a 2048-token chunk; with calibrated A800 values (`base = 21.18 ms`,
+`k = 0.0997 ms/token`) the same budget admits **32 tokens**. The mechanism is simple arithmetic —
+a pure decode step at batch 1 already consumes 85% of a 25 ms budget, leaving 3.82 ms for prefill,
+and 3.82 / 0.0997 ≈ 38 tokens — but the consequence is that on this hardware a 25 ms target is
+close to incompatible with chunked prefill at any useful chunk size. Loosening the target to
+30–60 ms returns 64–384.
+
+### 3.3 KV lifecycle
+
+Closed-form footprint (`bytes_per_token = 2 · L · H_kv · d · dtype_bytes`), paged block allocation
+with recycling, and a three-tier cache (GPU → host → disk) governed by a budget watermark: swap at
+≥0.85 occupancy, abort at ≥1.0. Placement is deliberately simple and inspectable: recency-based
+eviction that promotes on fetch and accounts for each key once, plus a swap policy that respects
+pressure rather than ignoring it.
+
+### 3.4 Task and quality control
+
+Outline-then-expand decomposition with checkpoint/resume, length estimation, and a degeneration
+monitor whose score is the rate of repeated **character** 4-grams over a sliding window plus a
+character-level "stuck" rule. The monitor is calibrated, not guessed (§5.6).
+
+---
+
+## 4. Implementation
+
+`loi/` is organized one package per component (`scheduler`, `prefill_decode`, `kernel`, `taskflow`,
+`kv`, `integration`), with experiments and benchmarks beside the code they exercise. Every
+documented number is produced by a committed script and stored as JSON in `docs/results/`.
+
+Reproducibility is enforced mechanically rather than promised:
+
+- **45 regression tests** cover the scheduler invariants, the KV math, the tier behavior, the
+  kernel/attention-selection agreement, the pipeline, and the engine-benchmark harness.
+- `scripts/run_all_experiments.py` regenerates every simulated table.
+- `scripts/check_results_drift.py` fails CI when a documented number stops matching what the code
+  produces. (It compares only the rendered summary, because raw JSON contains timestamps.)
+- CI runs on Python 3.10 and 3.13, executes every shell script by path, and installs the package
+  to prove the layout is importable — a check added after a package rename silently broke three
+  `sys.path` computations that pytest's `conftest` had been masking.
+
+---
+
+## 5. Evaluation
+
+### 5.1 Setup
+
+One NVIDIA **A800 80 GB PCIe** (SM80, driver 590.48.01) unless stated. Hardware calibration uses
+randomly initialized weights shaped like Llama-3-8B / Qwen2.5-1.5B / Qwen2.5-7B, justified because
+decode is memory-bandwidth bound: latency depends on model *shape*, batch, and context length, not
+on weight values. That justification is checked in §5.4. Engine experiments use
+**vLLM 0.10.2** with torch 2.8.0+cu128 and real **Qwen2.5-1.5B-Instruct** weights.
+
+### 5.2 Scheduling: short-request tail versus long-request starvation
+
+**Simulation (4 × 8192-output + 32 short requests, all arriving at once; batch = 6, KV budget
+8192 blocks; latencies in ms of simulated time):**
+
+| Policy | Short P50 | Short P99 | Long P99 | Makespan |
+|:---|---:|---:|---:|---:|
+| v1 FCFS | 148480 | 209920 | 163840 | 210 s |
+| v2 Long-output-aware | 20480 | **102400** | 250880 | 251 s |
+| v3 Aging priority | 20480 | 189440 | 204800 | 205 s |
+| v4 Dynamic rebalancing | 20480 | 161400 | 265260 | 265 s |
+
+v2 cuts short-request P99 by **51.2%** and pays **53.1%** on long-request P99. Under *sustained*
+pressure (2 long requests against a saturated 500-request short stream) v2 completes **0 of 2**
+long requests — starvation — while v1, v3 and v4 complete both. This is why v3 exists: shortest-
+remaining-first is not a scheduling policy for mixed-duration traffic, it is a policy for
+short-duration traffic.
+
+**Real engine (vLLM 0.10.2, one A800, Qwen2.5-1.5B-Instruct, `--max-num-seqs 6`,
+`--max-model-len 12288`).** The same burst workload, with generation length pinned
+(`ignore_eos` + `min_tokens`) so a long request is genuinely 8192 tokens. Two configurations of
+the same engine, three runs each:
+
+| Configuration | Short P50 | Short P99 | Long P50 | Long P99 | Makespan |
+|:---|---:|---:|---:|---:|---:|
+| `--scheduling-policy fcfs` | 56.72 ± 0.24 s | 78.43 ± 0.58 s | 64.45 ± 0.60 s | 64.45 ± 0.60 s | 78.44 ± 0.58 s |
+| `--scheduling-policy priority`, short requests given lower priority values | **7.98 ± 0.06 s** | **43.21 ± 1.31 s** | 86.21 ± 0.43 s | 89.94 ± 0.49 s | 89.94 ± 0.49 s |
+| Change (mean) | **−85.9%** | **−44.9%** | +33.8% | **+39.6%** | +14.7% |
+
+Run-to-run spread is **0.06–1.3 s** against effects of **35–80 s**. The measured trade
+(−44.9% short P99, +39.6% long P99) reproduces the simulated one (−51.2%, +53.1%) in direction and
+magnitude on real hardware with real kernels, real batching, and a real scheduler. The engine's
+static priority ordering is an *approximation* of the simulator's shortest-remaining-first policy,
+not an implementation of it; absolute seconds are not comparable because the simulator's virtual
+clock is not a kernel.
+
+Two measurement pitfalls were caught here and are now regression-tested: `max_tokens` is an upper
+bound, not a target (unpinned, three of four "8192-output" requests ended at 147/170/468 tokens and
+the workload collapsed into 36 short requests), and vLLM's priority is *lower-value-first* (an
+inverted mapping flips the sign of the result).
+
+### 5.3 The cost of crossing a deployment boundary
+
+Disaggregating prefill from decode charges a per-request price that does not amortize: the KV must
+move. For an 8192-token request on an 8B GQA model that is **1.0 GiB**. We measured the transfer on
+two topologies, against the same 173.5 s of decode:
+
+| Path between prefill and decode workers | Bandwidth | Transfer of 1.0 GiB | Share of decode |
+|:---|---:|---:|---:|
+| Same host, PCIe peer-to-peer (2× A800, PCIe switch) | **23,979 MiB/s** | **0.043 s** | **0.02%** |
+| Same host, staged through host memory | 12,215 MiB/s | 0.086 s | 0.05% |
+| Two separate instances, public network gateway | 82.1 MiB/s | 12.5 s | **7.2%** |
+
+The span is **~292×**. A cipher control on the inter-node path showed the gateway link, not SSH
+encryption, is the constraint there (switching ciphers moved throughput by ~20%). The engineering
+consequence is that a single published "transfer overhead" number would be misleading in either
+direction:
+
+- On a **same-host or RDMA-class fabric** the transfer is free (0.02% of decode). The
+  disaggregation decision reduces entirely to how much decode time the engine recovers by removing
+  prefill interference — i.e. to where the engine sits between the measured **3.41×** (serialized)
+  and **1.00×** (perfectly overlapped) bounds of §5.1/P4.
+- **Across a public gateway** the transfer is a real 7.2% surcharge on every request, and
+  disaggregation must beat that before it pays for itself.
+
+**Negative result: same-host disaggregation did not run.** Both half-servers start under vLLM
+0.10.2's `P2pNcclConnector` given a matching `kv_connector_extra_config.http_port`, but the second
+rank fails with `zmq.error.ZMQError: Address already in use` on the connector's handshake port when
+both ranks share a host. The connector derives that port from `kv_port + rank_offset` and exposes
+no extra-config key to override it (`get_from_extra_config` accepts only `proxy_ip`, `proxy_port`,
+`mem_pool_size_gb`, `send_type`, `nccl_num_channels`); the engine's documented P/D examples assume
+one rank per node. A co-located split therefore requires the connector's proxy mode and its extra
+coordination service, which we did not stand up. We report the transfer cost such a split would pay
+(23,979 MiB/s) and **not** an end-to-end split number.
+
+### 5.4 Hardware calibration
+
+| Quantity | Configuration | Measured |
+|:---|:---|---:|
+| prefill(2048) | batch 1 | **186.0 ms** |
+| decode step | batch 1, ctx 2048 | **21.18 ms** (P95 24.85 / P99 27.40 / sd 1.25) |
+| decode step | batch 8, ctx 2048 | 23.03 ms |
+| decode step | batch 32, ctx 2048 | 42.96 ms |
+| decode step | batch 1, ctx 8192 | 21.20 ms |
+| decode + 512-token chunk prefill, serialized | batch 1 | **72.23 ms = 3.41×** |
+| decode + prefill on a second CUDA stream | batch 1 | 21.29 ms = **1.00×** |
+| eager attention vs SDPA | batch 8, ctx 4096 | 71.22 ms = **3.09×** |
+| chunk-prefill coefficient `k` | — | **0.0997 ms/token** |
+
+Two checks on the methodology itself. First, `k` estimated from chunk sizes (0.0997) and estimated
+independently (0.0908) agree within 10%, so the affine model is not an artifact of one fit. Second,
+the random-weight justification is validated: the same decode measurement with **real**
+Qwen2.5-7B-Instruct weights on a second A800 gives **19.27 ms/step** (batch 1, ctx 2048), consistent
+with the 21.18 ms figure for the slightly larger 8B shape — model shape, not weight values, sets
+decode timing.
+
+The eager-versus-SDPA factor of 3.09× also calibrates the kernel-degradation detector, which fires
+at `observed > baseline × 2`: a real fallback clears the threshold with margin, and degradation
+below 2× is invisible to it by construction.
+
+### 5.5 KV capacity and tiering
+
+| Model | KV/token | 8K total | Concurrent in 80 GB @ 90% |
+|:---|---:|---:|---:|
+| llama3-8b (GQA, 8 KV heads) | 128 KiB | 1.0 GiB | 72 |
+| llama2-7b (MHA, 32 KV heads) | 512 KiB | 4.0 GiB | 18 |
+| llama3-70b (GQA, 8 KV heads) | 320 KiB | 2.5 GiB | 28 |
+| llama2-70b (MHA, 64 KV heads) | 2560 KiB | 20.0 GiB | 3 |
+
+The MHA/GQA ratio is the whole table: a comparable parameter count with **4× the KV heads**
+(32 vs 8) costs **4× the KV per token** (512 vs 128 KiB) and therefore 4× less concurrency. In a
+simulated three-tier trace the GPU absorbs 97.8% of accesses with zero misses, but the trace is
+synthetic (each request looks back two blocks, then revives its earliest block on resume), so that
+hit rate characterizes the access pattern, not production traffic.
+
+### 5.6 Quality monitoring
+
+The degeneration score counts *character* 4-grams, so absolute values on real Chinese model output
+are far below what a synthetic corpus suggests. Calibrating on real output at 1200-token segments,
+4 creative-writing prompts, and running the identical procedure on two model sizes:
+
+| Group | 1.5B P50 | 1.5B max | 7B P50 | 7B max |
+|:---|---:|---:|---:|---:|
+| Healthy (temp 0.9) | 0.006 | 0.016 | 0.027 | 0.044 |
+| Low entropy (temp 0.2) | 0.012 | 0.059 | 0.038 | 0.156 |
+| Greedy | 0.022 | 0.167 | 0.027 | 0.088 |
+| Repetition-induced loop | 0.600 | 0.947 | 0.903 | 0.969 |
+
+| Threshold | 1.5B false pos. | 1.5B detection | 7B false pos. | 7B detection |
+|---:|---:|---:|---:|---:|
+| 0.02 | 0% | 75% | **100%** | 92% |
+| 0.05 | 0% | 50% | 0% | 67% |
+| 0.10 | 0% | 42% | 0% | 42% |
+| 0.25 (shipped default) | 0% | 33% | 0% | 33% |
+
+**A threshold calibrated on one model does not transfer to another.** 0.02 is the best
+zero-false-positive point for the 1.5B and flags every healthy 7B sample. The healthy baseline
+itself moves with the model (0.016 → 0.044), so the metric's absolute scale is a property of the
+model and prompt distribution rather than a constant. The band that holds across both models is
+**0.05–0.10**; the shipped 0.25 behaves identically on both, at 33% recall. The practical reading
+is that calibration is per-deployment, and the repository ships the calibrator rather than a
+universal number.
+
+---
+
+## 6. Related work
+
+Continuous batching and iteration-level scheduling were established by **Orca** [1] and are
+implemented in **vLLM** [2] via PagedAttention, which solves KV fragmentation and is the substrate
+our KV planning assumes. **Sarathi-Serve** [3] shows that chunked prefills smooth the
+prefill/decode interference we measure as a 3.41× serialized cost; our contribution is to measure
+that cost on a specific workload and to show that the *overlapped* implementation removes it
+entirely (1.00×), which bounds the achievable benefit of any decoupling scheme.
+
+Prefill/decode disaggregation is pursued by **DistServe** [4] and **Splitwise** [5], and at
+datacenter scale by **Mooncake** [6]. Those systems optimize goodput and pool utilization across a
+cluster; our result complements them by measuring the transfer cost that any such design pays, on
+two very different fabrics, and showing that the answer changes by ~300× — a factor large enough
+that cluster-level conclusions cannot be transferred to a single-node deployment or vice versa.
+
+Attention kernels follow **FlashAttention** [7]; our kernel-selection and degradation-detection
+work is a small operational layer over that family, and its 3.09× eager/SDPA factor is the
+practical reason the layer exists.
+
+What we do *not* claim to advance is the theory of scheduling or of KV management. The contribution
+is measurement discipline: every parameter calibrated, every claim labeled by provenance, and the
+central scheduling claim verified against a real engine rather than left as a simulation.
+
+---
+
+## 7. Limitations
+
+- **Single GPU, single model, single workload shape** for the engine experiments: one A800,
+  Qwen2.5-1.5B-Instruct, 4×8192 + 32-short burst. n=3 per configuration; spread (0.06–1.3 s) is far
+  below the effects (35–80 s), but these magnitudes are solid *for this hardware and workload*,
+  not universal constants.
+- **No successful end-to-end same-host disaggregation** (§5.3.3), so the ~292× link-cost span is
+  established but its consequence for an actual split deployment is inferred from the measured
+  interleave bounds (1.00×/3.41×) rather than observed directly.
+- **The inter-node link was measured over a public SSH gateway**, one provider, one day. It bounds
+  transfer cost from above for that topology; it is not a property of KV transfer in general.
+- **Quality calibration** used 1200-token segments, 4 Chinese creative-writing prompts, and
+  induced rather than organic degeneration. Semantic drift without repetition is invisible to the
+  metric and would need a semantic criterion.
+- **The simulator models scheduling, not kernels.** Its absolute latencies are properties of its
+  model; only relative comparisons under identical assumptions carry over, which is precisely what
+  §5.2 tests.
+- **The library ships illustrative defaults** (`base_decode_ms = 12.0`, `k = 0.004`) to keep the
+  analytical core dependency-free. The cost of that decision is the 25× coefficient gap and the
+  64× chunk-size shift documented in §3.2; users must opt in to calibration via
+  `ChunkedPrefillTuner.from_gpu_profile()`.
+
+---
+
+## 8. Reproducibility
+
+Everything in this paper is regenerable from the repository:
+
+| Claim | Artifact |
+|:---|:---|
+| Simulated tables (§5.2, §5.5) | `scripts/run_all_experiments.py` → `docs/results/experiment_results.json` |
+| Rendered summary | `scripts/render_results_md.py` → `docs/results/summary.md` |
+| Drift guard | `scripts/check_results_drift.py` (fails CI on mismatch) |
+| Hardware calibration (§5.4) | `loi/prefill_decode/experiments/profile_real_gpu.py` → `docs/results/gpu_profile.json` |
+| Interleave bounds | `loi/prefill_decode/experiments/measure_overlap_streams.py` → `docs/results/overlap_streams.json` |
+| Link costs (§5.3) | `measure_p2p_kv_transfer.py`, `measure_crossnode_link.py` → `p2p_kv_transfer.json`, `crossnode_link.json` |
+| Engine comparison (§5.2) | `loi/scheduler/benchmarks/compare_engine_scheduling.py` → `docs/results/engine_variance.json` |
+| Quality calibration (§5.6) | `loi/taskflow/experiments/calibrate_quality_threshold.py` → `quality_threshold{,_7b}.json` |
+
+Test suite: `python -m pytest` → **45 passed**. Every table in the README is tagged *simulated*,
+*analytic*, *measured*, or *executed*, and the repository ships no number whose provenance is
+unstated.
+
+---
+
+## References
+
+[1] G.-I. Yu, J. S. Jeong, G.-W. Kim, S. Kim, B.-G. Chun. *Orca: A Distributed Serving System for
+Transformer-Based Generative Models.* OSDI 2022.
+
+[2] W. Kwon, Z. Li, S. Zhuang, Y. Sheng, L. Zheng, C. H. Yu, J. E. Gonzalez, H. Zhang, I. Stoica.
+*Efficient Memory Management for Large Language Model Serving with PagedAttention.* SOSP 2023.
+
+[3] A. Agrawal, N. Kedia, A. Panwar, J. Mohan, N. Kwatra, B. S. Gulavani, A. Tumanov, R. Ramjee.
+*Taming Throughput-Latency Tradeoff in LLM Inference with Sarathi-Serve.* OSDI 2024.
+
+[4] Y. Zhong, S. Liu, J. Chen, J. Hu, Y. Zhu, X. Liu, X. Jin, H. Zhang. *DistServe: Disaggregating
+Prefill and Decoding for Goodput-optimized Large Language Model Serving.* OSDI 2024.
+
+[5] P. Patel, E. Choukse, C. Zhang, A. Shah, Í. Goiri, S. Maleki, R. Bianchini. *Splitwise:
+Efficient Generative LLM Inference Using Phase Splitting.* ISCA 2024.
+
+[6] R. Qin, Z. Li, W. He, M. Zhang, Y. Wu, W. Zheng, X. Xu. *Mooncake: A KVCache-centric
+Disaggregated Architecture for LLM Serving.* arXiv:2407.00079, 2024.
+
+[7] T. Dao, D. Y. Fu, S. Ermon, A. Rudra, C. Ré. *FlashAttention: Fast and Memory-Efficient Exact
+Attention with IO-Awareness.* NeurIPS 2022.

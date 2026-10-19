@@ -3,8 +3,9 @@
 [![CI](https://github.com/Apple-TWININGS/long_output_inference/actions/workflows/ci.yml/badge.svg)](https://github.com/Apple-TWININGS/long_output_inference/actions/workflows/ci.yml)
 
 > **How to read this**: 30 seconds = §1 · 5 minutes = §1–§3 · full = everything below.
-> There is **no separate paper** in this repository, so every caveat and every negative result
-> lives in this file — §6 is the complete list.
+> A paper-style writeup of the whole study (abstract, related work, references) is in
+> **[`docs/PAPER.md`](docs/PAPER.md)**. Every caveat and every negative result lives in this file
+> too — §6 is the complete list.
 
 ## 1. In 30 seconds
 
@@ -524,8 +525,10 @@ long_output_inference/
 │   ├── benchmark_all_strategies.sh · simulate_long_tail.sh
 │   └── deploy_monitoring.sh
 ├── docs/
+│   ├── PAPER.md                         # the whole study as a paper: abstract → refs
 │   ├── results/                         # experiment_results.json · summary.md ·
 │   │                                    # gpu_profile.json · crossnode_link.json ·
+│   │                                    # p2p_kv_transfer.json · engine_variance.json ·
 │   │                                    # quality_threshold{,_7b}.json · decode_step_7b.json
 │   ├── problem_statement/               # why_long_output_matters · typical_load_profile ·
 │   │                                    # existing_frameworks_gap
@@ -555,8 +558,8 @@ production checklist, troubleshooting flow, and the full hardware-calibration re
 
 ## 6. Limitations & honest status
 
-There is no paper in this repository, so this section is the complete record. Every item below
-is a fact about the work, kept with the number it qualifies.
+This section is the complete record, and `docs/PAPER.md` §7 restates it in paper form. Every item
+below is a fact about the work, kept with the number it qualifies.
 
 **Which tables are simulated and which are measured.**
 
