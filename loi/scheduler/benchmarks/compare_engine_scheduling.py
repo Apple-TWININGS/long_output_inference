@@ -88,21 +88,34 @@ def make_prompt(kind: str, max_tokens: int) -> str:
 
 def priority_for(kind: str, mode: str, max_tokens: int) -> int | None:
     """
-    vLLM's priority scheduling serves *higher* values first. The simulator's v2 prefers
-    short *remaining* length, so map longer expected output -> lower priority.
+    Map "expected remaining length" onto the engine's priority field.
+
+    vLLM defines priority as **lower value = earlier handling** — `vllm serve --help`:
+    "requests are handled based on given priority (lower value means earlier handling)".
+    The simulator's v2 prefers the *shortest* remaining length, so short requests must get
+    the low values. Writing `8192 - max_tokens` here inverts the experiment: it hands the
+    long requests the lowest values, making the "priority" run behave like
+    "long-request-first" — which is not the comparison this script claims to run.
     """
     if mode == "none":
         return None
     if mode == "by-length":
-        # 8192 tokens -> 0, 256 tokens -> 7936; larger value = served first
-        return max(0, 8192 - max_tokens)
+        return max_tokens          # short 256 -> 256, long 8192 -> 8192
     raise ValueError(f"unknown priority mode: {mode}")
 
 
 def one_request(port: int, rid: str, kind: str, max_tokens: int,
                 model: str, priority: int | None, results: list,
-                t0: float) -> None:
-    """Submit one completion and record its end-to-end latency."""
+                t0: float, force_length: bool = True) -> None:
+    """
+    Submit one completion and record its end-to-end latency.
+
+    `force_length` matters: `max_tokens` is an **upper bound**, not a target. Left alone, a
+    chat model finishes a continuation after a few hundred tokens with finish_reason=stop, so
+    a "8192-output request" is really a ~150-token request and the workload silently collapses
+    into 36 short requests. Serving benchmarks therefore pin the length explicitly
+    (`ignore_eos` + `min_tokens`), which is a vLLM OpenAI-API extension.
+    """
     body = {
         "model": model,
         "prompt": make_prompt(kind, max_tokens),
@@ -110,6 +123,9 @@ def one_request(port: int, rid: str, kind: str, max_tokens: int,
         "temperature": 0.8,
         "top_p": 0.95,
     }
+    if force_length:
+        body["ignore_eos"] = True
+        body["min_tokens"] = max_tokens
     if priority is not None:
         body["priority"] = priority
     data = json.dumps(body).encode()
@@ -156,6 +172,8 @@ def main(argv=None) -> int:
     ap.add_argument("--long-output", type=int, default=8192)
     ap.add_argument("--priority", choices=["none", "by-length"], default="none")
     ap.add_argument("--out", required=True)
+    ap.add_argument("--no-force-length", action="store_true",
+                    help="do not pin generation length (model may stop early)")
     args = ap.parse_args(argv)
 
     model = args.model or served_model_name(args.port)
@@ -171,7 +189,7 @@ def main(argv=None) -> int:
         pri = priority_for(kind, args.priority, mt)
         th = threading.Thread(target=one_request,
                               args=(args.port, rid, kind, mt, model, pri,
-                                    results, t0))
+                                    results, t0, not args.no_force_length))
         th.start()
         threads.append(th)
     for th in threads:
@@ -188,7 +206,8 @@ def main(argv=None) -> int:
         "model": model,
         "priority_mode": args.priority,
         "workload": {"n_long": args.n_long, "n_short": args.n_short,
-                     "long_output": args.long_output, "seed": SEED},
+                     "long_output": args.long_output, "seed": SEED,
+                     "forced_length": not args.no_force_length},
         "makespan_s": round(makespan, 2),
         "completed": len(ok),
         "failed": len(failed),

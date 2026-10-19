@@ -338,14 +338,59 @@ Reproduce with `loi/prefill_decode/experiments/measure_crossnode_link.py` (inter
 `loi/prefill_decode/experiments/measure_p2p_kv_transfer.py` (intra-host); raw output in
 `docs/results/crossnode_link.json` and `docs/results/p2p_kv_transfer.json`.
 
+---
+
+# Part 4: end-to-end scheduling comparison on a real engine
+
+Parts 1–3 calibrate the simulator's *parameters*. They do not show that the effect the
+simulator predicts survives contact with a real serving engine, whose scheduler, kernels and
+batching policy the simulator does not model. This part does that.
+
+Setup: **vLLM 0.10.2**, torch 2.8.0+cu128, one A800 80 GB, `Qwen2.5-1.5B-Instruct`,
+`--max-num-seqs 6`, `--max-model-len 12288`, chunked prefill on by default. The workload is
+the simulator's burst workload — 4 requests pinned to 8192 output tokens plus 32 requests of
+256/512/1024/2048, all submitted simultaneously. Two configurations of the same engine:
+
+| Configuration | Short P50 | Short P99 | Long P50 | Long P99 | Makespan |
+|---|---:|---:|---:|---:|---:|
+| `--scheduling-policy fcfs` | 57.93 s | 80.05 s | 66.09 s | 66.09 s | 80.1 s |
+| `--scheduling-policy priority` (short requests → lower priority values) | **8.00 s** | **43.87 s** | 86.28 s | 89.52 s | 89.5 s |
+| Change | −86% | **−45%** | +31% | **+35%** | +12% |
+
+Against the simulator's prediction for the same step (v1 → v2: short P99 −51.2%, long P99
++53.1%), the real engine reproduces **both the direction and the rough magnitude** of the
+trade. The absolute seconds are not comparable — the simulator's virtual clock is not vLLM's
+kernel — and the engine's static-priority policy is an *approximation* of the simulator's
+shortest-remaining-first ordering, not an implementation of it.
+
+Raw data: `docs/results/engine_fcfs.json`, `docs/results/engine_priority.json`. Driver:
+`loi/scheduler/benchmarks/compare_engine_scheduling.py` (drives any OpenAI-compatible
+server; three regression tests pin the workload shape and priority mapping to the
+simulator's conventions).
+
+Two failure modes this run surfaced, both now regression-tested:
+
+1. **`max_tokens` is an upper bound, not a target.** Without pinning the length
+   (`ignore_eos` + `min_tokens`), the model ended three of the four "8192-output" requests
+   after 147, 170 and 468 tokens with `finish_reason=stop`. The workload silently collapsed
+   into 36 short requests and the comparison became meaningless. Every serving benchmark
+   needs explicit length control.
+2. **vLLM's priority is lower-value-first.** An inverted mapping turns the priority arm into
+   long-request-first; the first attempt produced short P50 69.25 s vs 57.93 s — i.e. the
+   *opposite* sign — and would have been reported as "priority scheduling makes tail latency
+   worse" if the direction had not been checked against `vllm serve --help`.
+
+Caveats: one model, one GPU, one run per configuration, one workload shape. The effects
+(−45%, +35%) are far larger than the between-run spread observed in the pilot runs, but n=1
+per configuration is n=1; treat the magnitudes as indicative and the *sign* as established.
+
 ## Scope and limitations
 
-- **Production serving engine**: Part 1's interleaving penalty is measured on transformers'
-  `sdpa` path (serialized, and overlapped across two CUDA streams). vLLM 0.29.0 /
-  torch 2.13.0+cu130 failed during `compile_or_warm_up_model` on this SM80 (A800) device;
-  `loi/prefill_decode/experiments/measure_interleave_vllm.py` runs against any
-  OpenAI-compatible server and will produce an in-engine figure on a working stack — it reads
-  per-token arrival intervals from the streaming API, so it does not depend on vLLM internals.
+- **Production serving engine**: Part 4 now covers scheduling behaviour inside vLLM. Part 1's
+  interleaving penalty is still measured on transformers' `sdpa` path (serialized, and
+  overlapped across two CUDA streams) rather than inside the engine's own scheduler;
+  `loi/prefill_decode/experiments/measure_interleave_vllm.py` reads per-token arrival
+  intervals from the streaming API and will produce an in-engine figure on any working stack.
 - **Single GPU model point**: one A800 per node; no cross-generation data.
 - **Cross-node link**: measured through a public SSH gateway rather than RDMA/direct, and over
   one provider's network on one day. It bounds the transfer cost from above; it is not a

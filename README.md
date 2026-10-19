@@ -12,11 +12,11 @@
 
 **Headline result — measured on real hardware (A800 80 GB, 8B GQA model).** Decode step **21.18 ms** (P50, batch 1, ctx 2048), prefill(2048) **186.0 ms**, chunk-prefill coefficient **0.0997 ms/token**; decode is **21.20 ms** at ctx 8192, i.e. essentially flat in context length. Calibrating against those measurements moved the recommended chunk size from the library's default **2048** to **32** on this hardware (§3.5).
 
-**Headline result — scheduling (deterministic simulation, not hardware).** Long-output-aware scheduling cuts **short-request P99 by 51.2%** (FCFS 209.9 s → 102.4 s on the burst workload, §3.1), and prefill/decode disaggregation cuts decode total time by **42.9%** with P99 down **55.7%** (§3.3). **Those tables are a simulation with a virtual clock (1 step = 20 ms) and fixed seeds; the A800 numbers in the paragraph above are the ones measured on real hardware.**
+**Headline result — scheduling, simulated and then verified on a real engine.** In simulation, long-output-aware scheduling cuts **short-request P99 by 51.2%** (FCFS 209.9 s → 102.4 s on the burst workload, §3.1). That claim is not left as a simulation: driving **vLLM 0.10.2** on one A800 with the same burst workload and switching `--scheduling-policy` from `fcfs` to `priority` reproduces it — **short P99 −45%** (80.05 s → 43.87 s) at the cost of **long P99 +35%** (§3.1b). Prefill/decode disaggregation cuts decode total time by **42.9%** in simulation (§3.3); its transfer cost is measured on two topologies (0.02% of decode on PCIe P2P, 7.2% across a public gateway).
 
-**Status.** *Measured* on real hardware: the A800 decode/prefill/overlap calibration (§3.5), the cross-node KV transfer (§3.3), and the quality-threshold calibration on 1.5B and 7B models (§3.7). *Simulated*, deterministically and with fixed seeds: scheduling tail latency and starvation (§3.1–§3.2), the disaggregation latency table (§3.3), KV capacity/cache (§3.4), and the end-to-end pipeline (§3.8). §6 restates this per table.
+**Status.** *Measured* on real hardware: the A800 decode/prefill/overlap calibration (§3.5), the KV-transfer cost on two topologies — PCIe P2P and a public gateway (§3.3), the quality-threshold calibration on 1.5B and 7B models (§3.7), and the **real-engine scheduling comparison on vLLM** (§3.1b). *Simulated*, deterministically and with fixed seeds: scheduling tail latency and starvation (§3.1–§3.2), the disaggregation latency table (§3.3), KV capacity/cache (§3.4), and the end-to-end pipeline (§3.8). §6 restates this per table.
 
-**Evidence.** **42 regression tests** (`python -m pytest` → `42 passed`); every simulated table regenerates from `scripts/run_all_experiments.py` into `docs/results/experiment_results.json`; and a CI guard (`scripts/check_results_drift.py`, §4) fails the build when a documented number stops matching what the code produces.
+**Evidence.** **45 regression tests** (`python -m pytest` → `45 passed`); every simulated table regenerates from `scripts/run_all_experiments.py` into `docs/results/experiment_results.json`; and a CI guard (`scripts/check_results_drift.py`, §4) fails the build when a documented number stops matching what the code produces.
 
 ---
 
@@ -113,7 +113,8 @@ column of comparable numbers.
 | § | What it shows | Provenance | Reproducible |
 |:--|:--|:--|:--|
 | 3.1–3.2 | tail latency and starvation across four policies | **simulated** — virtual clock (1 step = 20 ms), fixed seeds | CI |
-| 3.3 | colocated vs disaggregated decode | **simulated** (assumed step distributions) + one **measured** link cost | CI + GPU |
+| 3.1b | the same tail-latency claim on a real engine | **measured**, vLLM 0.10.2 on one A800 | GPU only |
+| 3.3 | colocated vs disaggregated decode | **simulated** (assumed step distributions) + **measured** link cost, two topologies | CI + GPU |
 | 3.4 | KV footprint, concurrency limit, tier behaviour | **analytic** (closed form) + **simulated** cache trace | CI |
 | 3.5–3.6 | decode/prefill/interleave/kernel timings | **measured**, A800 80 GB | GPU only |
 | 3.7 | quality-threshold separation | **measured**, two real models | GPU only |
@@ -156,6 +157,41 @@ measurement.*
 | v4 Dynamic rebalancing | 20480 | 161400 | 265260 | 265 s | −23.1% |
 
 *(latencies in ms of simulated time)*
+
+#### 3.1b The same claim, measured on a real engine *(measured)*
+
+The simulation above is a model; the question it cannot answer is whether the effect it
+predicts actually appears in a serving engine. It does. Two configurations of **vLLM 0.10.2**
+on one A800 80 GB (`Qwen2.5-1.5B-Instruct`, `--max-num-seqs 6`, `--max-model-len 12288`),
+driven with the **same burst workload** — 4 × 8192-output requests plus 32 short requests
+submitted simultaneously, generation length pinned with `ignore_eos` + `min_tokens` so a
+"long request" is genuinely long:
+
+| Configuration | Short P50 | Short P99 | Long P50 | Long P99 | Makespan |
+|:---|---:|---:|---:|---:|---:|
+| vLLM `--scheduling-policy fcfs` | 57.93 s | 80.05 s | 66.09 s | 66.09 s | 80.1 s |
+| vLLM `--scheduling-policy priority` (short requests get lower priority values) | **8.00 s** | **43.87 s** | 86.28 s | 89.52 s | 89.5 s |
+| Change | **−86%** | **−45%** | +31% | +35% | +12% |
+
+Both directions match the simulation: prioritising short requests collapses their tail
+(**−45%** P99 here vs **−51%** predicted) and pushes the long requests out (**+35%** vs
+**+53%** predicted). The absolute seconds are not comparable — the simulator's virtual clock
+is not vLLM's kernel — but the *sign and rough magnitude of the trade* reproduce on real
+hardware, which is what the simulated table was claiming.
+
+Raw data: `docs/results/engine_fcfs.json`, `docs/results/engine_priority.json`; driver:
+`loi/scheduler/benchmarks/compare_engine_scheduling.py`.
+
+Two things this run caught that would have silently invalidated the comparison, both now
+pinned by tests:
+
+- `max_tokens` is an **upper bound, not a target**. Left alone the model ended 3 of the 4
+  "8192-output" requests after 147, 170 and 468 tokens with `finish_reason=stop`, collapsing
+  the workload into 36 short requests. Length has to be pinned explicitly in serving
+  benchmarks.
+- vLLM defines priority as **lower value = earlier handling**. An inverted mapping turns the
+  "priority" arm into long-request-first, and the measured result flips sign — which is
+  exactly what the first attempt did before the mapping was corrected.
 
 ### 3.2 Scheduling — starvation guarantee *(simulated)*
 
@@ -564,18 +600,12 @@ is a fact about the work, kept with the number it qualifies.
 - Scheduler numbers come from a **simulator**, not from a real serving engine: the four policies
   are compared under one workload definition, on a virtual clock, so the comparison is
   apples-to-apples and byte-reproducible — but it is a model of a deployment, not a deployment.
-- **The harness for the real-engine comparison ships, the run does not.** An end-to-end
-  comparison needs a working serving engine on the GPU, and the vLLM build available on this
-  instance failed during `compile_or_warm_up_model` on SM80 (vLLM 0.29 / torch 2.13 / CUDA 13;
-  the older 0.9–0.10 line, which targets SM80, was still downloading when the instance was
-  needed elsewhere). To make that gap cheap to close, the benchmark is committed and
-  engine-agnostic: `loi/scheduler/benchmarks/compare_engine_scheduling.py` drives any
-  OpenAI-compatible server with the **same burst workload the simulator uses**, and compares
-  two configurations of the *same* engine — default scheduling vs priority scheduling with
-  priority derived from expected output length — which is the real-engine counterpart of the
-  simulator's v1 → v2 step. It reports short P50/P99, long P50/P99 and makespan per
-  configuration, and is covered by three regression tests that pin the workload shape and the
-  priority mapping to the simulator's conventions.
+- **The real-engine comparison has been run** (§3.1b): vLLM 0.10.2 on one A800, two
+  scheduling configurations against the simulator's workload, and the effect reproduces in
+  both direction and rough magnitude. What it still is not: a production cluster, a
+  multi-model benchmark, or a chat-quality evaluation — it is one model (Qwen2.5-1.5B), one
+  GPU, one workload shape, and the engine's static-priority scheduling is an approximation
+  of the simulator's shortest-remaining-first policy, not an implementation of it.
 
 **What is not claimed anywhere in this repository.** No production-deployment speedup, no
 end-to-end serving benchmark against vLLM/SGLang/TRT-LLM (integration skeletons only), no

@@ -34,16 +34,18 @@ def test_workload_shape_matches_simulator():
     print("[PASS] test_workload_shape_matches_simulator")
 
 
-def test_priority_mapping_is_deterministic_and_ordered():
-    """vLLM 里优先级数值越大越先被服务；长请求必须拿到更小的值。"""
+def test_priority_mapping_puts_shorts_first():
+    """
+    vLLM: **lower priority value = earlier handling**。所以短请求必须拿到更小的值，
+    长请求拿到更大的值。这里把方向钉死：写反了，整个对比就变成"长请求优先"，
+    实验结论会反过来（我们真的踩过这个坑）。
+    """
     long_p = bench.priority_for("long", "by-length", 8192)
     short_p = bench.priority_for("short", "by-length", 256)
-    assert long_p == 0 and short_p == 7936
-    assert short_p > long_p, "短请求应获得更高优先级（数值更大）"
+    assert long_p == 8192 and short_p == 256
+    assert short_p < long_p, "短请求必须拿到更小的优先级数值（vLLM: 越小越先处理）"
     assert bench.priority_for("long", "none", 8192) is None
-    # 与模拟器 v2 的排序键方向一致：剩余越短越优先
-    assert short_p - long_p == 8192 - 256
-    print("[PASS] test_priority_mapping_is_deterministic_and_ordered")
+    print("[PASS] test_priority_mapping_puts_shorts_first")
 
 
 def test_percentile_matches_simulator_convention():
@@ -56,5 +58,5 @@ def test_percentile_matches_simulator_convention():
 
 if __name__ == "__main__":
     test_workload_shape_matches_simulator()
-    test_priority_mapping_is_deterministic_and_ordered()
+    test_priority_mapping_puts_shorts_first()
     test_percentile_matches_simulator_convention()
