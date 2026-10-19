@@ -309,18 +309,34 @@ Converting to the decision that actually matters:
 An 8192-step decode of that same request takes ~173.5 s, so the transfer is **7.2% of the
 decode time** — equivalent to running ~590 extra decode steps.
 
-**This yields a decision rule that can be stated independently of any engine:** disaggregation
-must save more than **7.2%** of decode time on the decode node before the KV transfer pays
-for itself. Combined with Part 1's bracket, that is a useful place to stand:
+**But that number is a property of the gateway, not of disaggregation.** Repeating the same
+measurement inside a single host, between two A800s connected through a PCIe switch
+(`loi/prefill_decode/experiments/measure_p2p_kv_transfer.py`), changes the answer by nearly
+three orders of magnitude:
 
-- If the engine already overlaps prefill with decode well (approaching the measured
-  **1.00×**), there is little decode time to recover, and a 7.2% transfer surcharge can make
-  disaggregation a net loss.
-- If the engine serializes them (the measured **3.41×**), disaggregation has far more than
-  7.2% to recover and pays for itself comfortably.
+| Path between the prefill and decode workers | Bandwidth | Transfer of 1.0 GiB | Share of 173.5 s decode |
+|---|---:|---:|---:|
+| Same host, PCIe P2P (`cudaDeviceCanAccessPeer` = true both ways) | **23,979 MiB/s** | **0.043 s** | **0.02%** |
+| Same host, staged through pinned host memory | 12,215 MiB/s | 0.086 s | 0.05% |
+| Two separate instances, public SSH gateway | 82.1 MiB/s | 12.5 s | 7.2% |
 
-Reproduce with `loi/prefill_decode/experiments/measure_crossnode_link.py`; raw output is in
-`docs/results/crossnode_link.json`.
+Raw output: `docs/results/p2p_kv_transfer.json`. The same-host path is **~292×** faster, so
+the earlier single-number decision rule (">7.2%") described one topology and was too strong
+to generalize. The corrected form:
+
+- **Same host / RDMA-class fabric**: the transfer is effectively free (0.02% of decode). The
+  question reduces entirely to how much decode time the engine recovers by separating
+  prefill — i.e. to where the engine sits between the measured **1.00×** and **3.41×** bounds.
+- **Across nodes over a public gateway**: the transfer is a real **7.2%** surcharge on every
+  request, and disaggregation has to beat that.
+
+So the practical ordering is: measure *your* link, then decide. Both measurements are
+committed and re-runnable; the ratio between them (≈300×) is the reason a single published
+number would have been misleading in either direction.
+
+Reproduce with `loi/prefill_decode/experiments/measure_crossnode_link.py` (inter-node) and
+`loi/prefill_decode/experiments/measure_p2p_kv_transfer.py` (intra-host); raw output in
+`docs/results/crossnode_link.json` and `docs/results/p2p_kv_transfer.json`.
 
 ## Scope and limitations
 

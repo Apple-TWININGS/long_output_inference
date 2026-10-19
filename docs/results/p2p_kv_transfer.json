@@ -1,0 +1,16 @@
+{
+  "size_mib": 512,
+  "iterations": 20,
+  "peer_0_to_1": true,
+  "peer_1_to_0": true,
+  "gpu0": "NVIDIA A800 80GB PCIe",
+  "gpu1": "NVIDIA A800 80GB PCIe",
+  "direct_ms_median": 21.35,
+  "direct_mib_s": 23978.7,
+  "via_host_ms_median": 41.92,
+  "via_host_mib_s": 12214.5,
+  "kv_mib_8k": 1024.0,
+  "kv_transfer_s": 0.0427,
+  "fraction_of_decode": 0.000246,
+  "speedup_vs_public_gateway": 292.1
+}

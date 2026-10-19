@@ -199,24 +199,41 @@ saves 42.9%. What the two measured bounds in §3.5 buy you is a *range* for that
 Decode is **99.9%** of end-to-end latency (prefill is 0.1%), which is why every
 optimization in this repo targets decode.
 
-**What the transfer actually costs.** The table above is a simulation with assumed step
-distributions. Disaggregation also has a real, per-request price: the KV has to cross the
-node boundary. Measured between two separate A800 instances (`measure_crossnode_link.py`):
+**What the transfer actually costs — and why the topology decides it.** The table above is a
+simulation with assumed step distributions. Disaggregation also has a real, per-request
+price: the KV has to cross the boundary between the prefill and decode workers. That price
+spans **~300×** depending on what that boundary is, so it has to be measured for the
+topology you actually intend to run.
 
-| KV payload | Transfer |
-|:---|---:|
-| **8192-token request, 8B GQA (1.0 GiB)** | **12.5 s** |
-| 2048-token request, 8B GQA (256 MiB) | 3.1 s |
-| 8192-token request, 1.5B GQA (224 MiB) | 2.7 s |
+All three rows below are the same 1.0 GiB payload (an 8192-token request on an 8B GQA model),
+against the same 173.5 s decode time:
 
-At 82.1 MiB/s (best case; a cipher control showed the public-gateway link — not SSH
-encryption — is the constraint), the 1.0 GiB transfer is **7.2% of that request's 173.5 s
-decode time**. That gives a decision rule independent of any engine: **disaggregation must
-save more than ~7% of decode time before the transfer pays for itself.** Paired with the
-measured 1.00× (overlapped) vs 3.41× (serialized) bracket below, that is enough to judge a
-deployment before building it — if the engine already overlaps well there is little to
-recover, and 7% is a real surcharge; if it serializes, disaggregation recovers far more
-than 7% and pays for itself comfortably.
+| Path between the two workers | Bandwidth | Transfer of 1.0 GiB | Share of decode |
+|:---|---:|---:|---:|
+| Same host, PCIe P2P (2× A800, PCIe switch) | **23,979 MiB/s** | **0.043 s** | **0.02%** |
+| Same host, staged through host memory | 12,215 MiB/s | 0.086 s | 0.05% |
+| Two separate nodes, public SSH gateway | 82.1 MiB/s | 12.5 s | **7.2%** |
+
+Measured with `measure_p2p_kv_transfer.py` (intra-host) and `measure_crossnode_link.py`
+(inter-node); raw data in `docs/results/p2p_kv_transfer.json` and
+`docs/results/crossnode_link.json`. The cipher control on the inter-node run showed the
+public-gateway link, not SSH encryption, is the constraint there.
+
+**The engineering consequence is that "is disaggregation worth it?" is a question about
+topology plus engine, not a constant:**
+
+- **Same host over PCIe P2P, the transfer is free** — 0.02% of decode time, four orders of
+  magnitude below the decode budget. The decision then rests entirely on how much decode time
+  the engine can recover by separating prefill from decode: between the measured 3.41×
+  (serialized) and 1.00× (perfectly overlapped) bounds, there is a lot to win if the engine
+  serializes, and almost nothing if it already overlaps.
+- **Across nodes over a public gateway, the transfer is a real 7.2% surcharge** on every
+  request, and disaggregation must beat that before it pays for itself. This is where the
+  "measure your link first" advice applies — and why the earlier single-number rule (">7%")
+  was too strong: it described one topology, not the technique.
+
+The same arithmetic for the other payloads, at each path's bandwidth, is in
+`docs/results/crossnode_link.json` and `docs/results/p2p_kv_transfer.json`.
 
 ### 3.4 KV capacity and the three-tier cache *(analytic + simulated)*
 
