@@ -373,12 +373,38 @@ serialized engine. On an engine that already overlaps, the same technique is a s
 Disaggregation is a remedy for a serializing engine, not a default — which is exactly the decision
 rule the 1.00×/3.41× bracket predicted, now confirmed end to end.
 
+**Then where should a second GPU go? Not into disaggregation.** The same two cards are better spent
+on tensor parallelism, which attacks the 99.9% instead of the 0.1%. Three arms, same model, same
+flags, same prompts (`engine_gpu_allocation.json`):
+
+| Allocation of 2 × A800 | Runs | Makespan | Short P99 | Long P99 | vs 1 GPU |
+|:---|---:|---:|---:|---:|---:|
+| ① one GPU, colocated | 2 | 76.18 ± 1.07 s | 76.18 ± 1.07 s | 62.83 ± 0.16 s | — |
+| ② two GPUs, **P/D split** | 2 | 77.98 ± 1.20 s | 77.97 ± 1.20 s | 64.68 ± 0.30 s | **+2.4%** |
+| ③ two GPUs, **TP=2 colocated** | 4 | **62.75 ± 0.47 s** | **62.74 ± 0.47 s** | **50.99 ± 0.35 s** | **−17.6%** |
+
+**TP=2 beats the split by 19.5%** (62.75 s vs 77.98 s), and the mechanism is the opening fact of
+this paper: TP halves the weights each GPU streams per decode step, so the 99.9% of latency shrinks;
+disaggregation only relocates the 0.1% and adds a hop.
+
+The regime caveat matters. This workload has 2048-token prompts against 8192-token outputs, which
+puts prefill at 0.1% of the request by construction. Systems such as DistServe and Splitwise target
+many *short* requests under simultaneously tight TTFT and TPOT budgets, where prefill interference is
+genuinely large. So this is a measured statement about a regime — "when decode is 99.9%, the second
+GPU belongs in the decode path" — not a general refutation of phase splitting.
+
+A measurement-hygiene note: the first TP=2 attempt produced 99.1 s and 70.0 s (a 41% spread) because
+another job on the same machine was releasing GPU memory during vLLM's memory profiling. Those runs
+were discarded and repeated on an exclusively held pair of GPUs, which gave 62.2–63.2 s (±0.5 s).
+Publishing the contaminated pair would have inverted the conclusion.
+
 A measurement bug was fixed while building this: every request had previously shared one prompt
 template, so the engine's prefix cache made all prefills after the first nearly free (measured hit
 rate **94.5%**); each request now receives a distinct prompt (hit rate 0–48%), pinned by a
 regression test. Without that fix the workload never exercises prefill.
 
-Raw data: `docs/results/engine_disagg_ab.json` and `engine_{colocated,disagg}_r{1,2}.json`; proxy:
+Raw data: `docs/results/engine_disagg_ab.json`, `engine_gpu_allocation.json`,
+`engine_{colocated,disagg,tp2}_r*.json`; proxy:
 `loi/prefill_decode/experiments/disagg_proxy.py`.
 
 ### 5.4 Hardware calibration

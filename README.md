@@ -357,6 +357,26 @@ Raw data: `docs/results/engine_disagg_ab.json` plus the per-run
 `loi/scheduler/benchmarks/compare_engine_scheduling.py`, proxy
 `loi/prefill_decode/experiments/disagg_proxy.py`.
 
+#### Where the second GPU actually belongs: not in disaggregation *(measured)*
+
+If prefill is 0.1% of latency, the second GPU should attack the other 99.9%. Same two A800s, same
+model, same flags, same prompts — only the allocation changes (4 runs for the TP arm, after the
+contaminated first attempt was discarded):
+
+| Allocation of 2 × A800 | Runs | Makespan | Short P99 | Long P99 | vs 1 GPU |
+|:---|---:|---:|---:|---:|---:|
+| ① one GPU, colocated | 2 | 76.18 ± 1.07 s | 76.18 ± 1.07 s | 62.83 ± 0.16 s | — |
+| ② two GPUs, **P/D split** | 2 | 77.98 ± 1.20 s | 77.97 ± 1.20 s | 64.68 ± 0.30 s | **+2.4%** |
+| ③ two GPUs, **TP=2 colocated** | 4 | **62.75 ± 0.47 s** | **62.74 ± 0.47 s** | **50.99 ± 0.35 s** | **−17.6%** |
+
+**Tensor parallelism beats the split by 19.5%.** TP halves the weights each GPU streams per decode
+step, so the part that is 99.9% of the time shrinks; the split relocates the 0.1% and adds a hop.
+
+*Regime caveat:* this workload is 2048-in / 8192-out, which makes prefill 0.1% by construction.
+DistServe/Splitwise target many **short** requests under tight TTFT *and* TPOT budgets, where
+prefill interference is genuinely large. Read this as "when decode is 99.9%, buy decode speed", not
+as a refutation of phase splitting.
+
 ### 3.4 KV capacity and the three-tier cache *(analytic + simulated)*
 
 *The KV footprint and concurrency columns are closed-form arithmetic (§3.5 of the formula

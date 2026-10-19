@@ -1,0 +1,103 @@
+{
+  "question": "两张 A800 该怎么花：P/D 分离，还是张量并行？",
+  "answer": "张量并行。TP=2 使 makespan −17.6%，而 P/D 分离 +2.4%（更差）；TP=2 比分离快 19.5%。",
+  "setup": {
+    "engine": "vLLM 0.10.2",
+    "torch": "2.8.0+cu128",
+    "model": "Qwen2.5-1.5B-Instruct",
+    "gpus": "2x A800 80GB PCIe（PCIe switch，无 NVLink）",
+    "server_args": "--max-model-len 12288 --max-num-seqs 6 --gpu-memory-utilization 0.35；三臂相同，均不启用 enforce-eager",
+    "workload": "4 x 8192-output + 32 short，prompt 互不相同（无共享前缀）",
+    "arms": {
+      "①_1gpu_colocated": "单卡，prefill 与 decode 同卡",
+      "②_2gpu_pd_split": "GPU0 只跑 prefill，GPU1 只跑 decode，KV 经 /dev/shm 交接",
+      "③_2gpu_tp2": "--tensor-parallel-size 2，单实例同时用两张卡"
+    }
+  },
+  "arms": {
+    "①_1gpu_colocated": {
+      "n": 2,
+      "runs": [
+        "colocated-r1",
+        "colocated-r2"
+      ],
+      "short_p50_s": 55.89,
+      "short_p50_s_sd": 0.04,
+      "short_p99_s": 76.18,
+      "short_p99_s_sd": 1.07,
+      "long_p50_s": 62.83,
+      "long_p50_s_sd": 0.16,
+      "long_p99_s": 62.83,
+      "long_p99_s_sd": 0.16,
+      "makespan_s": 76.18,
+      "makespan_s_sd": 1.07
+    },
+    "②_2gpu_pd_split": {
+      "n": 2,
+      "runs": [
+        "disagg-r1",
+        "disagg-r2"
+      ],
+      "short_p50_s": 56.98,
+      "short_p50_s_sd": 3.3,
+      "short_p99_s": 77.97,
+      "short_p99_s_sd": 1.2,
+      "long_p50_s": 64.67,
+      "long_p50_s_sd": 0.29,
+      "long_p99_s": 64.68,
+      "long_p99_s_sd": 0.3,
+      "makespan_s": 77.98,
+      "makespan_s_sd": 1.2
+    },
+    "③_2gpu_tp2": {
+      "n": 4,
+      "runs": [
+        "tp2-r3",
+        "tp2-r4",
+        "tp2-r5",
+        "tp2-r6"
+      ],
+      "short_p50_s": 45.24,
+      "short_p50_s_sd": 0.87,
+      "short_p99_s": 62.74,
+      "short_p99_s_sd": 0.47,
+      "long_p50_s": 50.99,
+      "long_p50_s_sd": 0.35,
+      "long_p99_s": 50.99,
+      "long_p99_s_sd": 0.35,
+      "makespan_s": 62.75,
+      "makespan_s_sd": 0.47
+    }
+  },
+  "change_vs_1gpu_pct": {
+    "②_2gpu_pd_split": {
+      "short_p50_s": 2.0,
+      "short_p99_s": 2.3,
+      "long_p50_s": 2.9,
+      "long_p99_s": 2.9,
+      "makespan_s": 2.4
+    },
+    "③_2gpu_tp2": {
+      "short_p50_s": -19.1,
+      "short_p99_s": -17.6,
+      "long_p50_s": -18.8,
+      "long_p99_s": -18.8,
+      "makespan_s": -17.6
+    }
+  },
+  "tp2_vs_pd_pct": {
+    "short_p50_s": -20.6,
+    "short_p99_s": -19.5,
+    "long_p50_s": -21.2,
+    "long_p99_s": -21.2,
+    "makespan_s": -19.5
+  },
+  "mechanism": [
+    "decode 占端到端 99.9%（prefill 2048 token 仅 186 ms，decode 8192 步约 173 s）。",
+    "TP=2 把每一步需要读取的权重摊到两张卡上，memcpy 量减半 → 每步更快 → 总时间下降 17.6%。",
+    "P/D 分离只去掉占 0.1% 的 prefill，并额外增加一跳交接 → 净效果是 +2.4%。",
+    "所以在这个负载上，'怎么花第二张卡'的答案是把 decode 做快，而不是把 prefill 挪走。"
+  ],
+  "regime_caveat": "本结论针对「短 prompt + 极长输出 + 小模型」。DistServe/Splitwise 那一类系统针对的是大量短请求、TTFT/TPOT 双 SLO 同时吃紧的场景，那里的 prefill干扰本就显著。这不是对 P/D 分离的一般性否定，而是对「decode 占 99.9% 时它买不到东西」的实测说明。",
+  "contamination_note": "TP=2 首次测量（14:48–14:49）与机器上另一任务并发，两轮给出 99.1s / 70.0s（41% 方差），已作废；本文件用的是独占 GPU 后重测的 4 轮（62.2–63.2s，±0.5s）。"
+}
