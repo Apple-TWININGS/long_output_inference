@@ -165,22 +165,24 @@ predicts actually appears in a serving engine. It does. Two configurations of **
 on one A800 80 GB (`Qwen2.5-1.5B-Instruct`, `--max-num-seqs 6`, `--max-model-len 12288`),
 driven with the **same burst workload** — 4 × 8192-output requests plus 32 short requests
 submitted simultaneously, generation length pinned with `ignore_eos` + `min_tokens` so a
-"long request" is genuinely long:
+"long request" is genuinely long. Three runs per configuration; values are mean ± sd:
 
 | Configuration | Short P50 | Short P99 | Long P50 | Long P99 | Makespan |
 |:---|---:|---:|---:|---:|---:|
-| vLLM `--scheduling-policy fcfs` | 57.93 s | 80.05 s | 66.09 s | 66.09 s | 80.1 s |
-| vLLM `--scheduling-policy priority` (short requests get lower priority values) | **8.00 s** | **43.87 s** | 86.28 s | 89.52 s | 89.5 s |
-| Change | **−86%** | **−45%** | +31% | +35% | +12% |
+| vLLM `--scheduling-policy fcfs` | 56.72 ± 0.24 s | 78.43 ± 0.58 s | 64.45 ± 0.60 s | 64.45 ± 0.60 s | 78.44 ± 0.58 s |
+| vLLM `--scheduling-policy priority` (short requests get lower priority values) | **7.98 ± 0.06 s** | **43.21 ± 1.31 s** | 86.21 ± 0.43 s | 89.94 ± 0.49 s | 89.94 ± 0.49 s |
+| Change (mean) | **−85.9%** | **−44.9%** | +33.8% | **+39.6%** | +14.7% |
 
-Both directions match the simulation: prioritising short requests collapses their tail
-(**−45%** P99 here vs **−51%** predicted) and pushes the long requests out (**+35%** vs
-**+53%** predicted). The absolute seconds are not comparable — the simulator's virtual clock
-is not vLLM's kernel — but the *sign and rough magnitude of the trade* reproduce on real
+Run-to-run spread is **0.06–1.3 s** against effects of **35–80 s**, so neither the sign nor
+the magnitude is in doubt. Both directions match the simulation: prioritising short requests
+collapses their tail (**−44.9%** P99 measured vs **−51.2%** predicted) and pushes the long
+requests out (**+39.6%** vs **+53.1%** predicted). The absolute seconds are not comparable —
+the simulator's virtual clock is not vLLM's kernel — but the *trade* reproduces on real
 hardware, which is what the simulated table was claiming.
 
-Raw data: `docs/results/engine_fcfs.json`, `docs/results/engine_priority.json`; driver:
-`loi/scheduler/benchmarks/compare_engine_scheduling.py`.
+Raw data: `docs/results/engine_variance.json` (all six runs, aggregated) plus one run per
+configuration in `docs/results/engine_fcfs.json` and `docs/results/engine_priority.json`;
+driver: `loi/scheduler/benchmarks/compare_engine_scheduling.py`.
 
 Two things this run caught that would have silently invalidated the comparison, both now
 pinned by tests:
@@ -192,6 +194,13 @@ pinned by tests:
 - vLLM defines priority as **lower value = earlier handling**. An inverted mapping turns the
   "priority" arm into long-request-first, and the measured result flips sign — which is
   exactly what the first attempt did before the mapping was corrected.
+
+**Real prefill/decode disaggregation was attempted and did not come up.** Both half-servers
+start under vLLM 0.10.2's `P2pNcclConnector`, but the second rank fails to bind the
+connector's ZMQ handshake port when both ranks share a host: the in-tree connector exposes no
+config key for that port and its documented P/D examples assume one rank per node. So the
+end-to-end split is **not** reported here. What is measured is the transfer cost such a split
+would pay on this hardware — PCIe P2P at 23,979 MiB/s (§3.3).
 
 ### 3.2 Scheduling — starvation guarantee *(simulated)*
 

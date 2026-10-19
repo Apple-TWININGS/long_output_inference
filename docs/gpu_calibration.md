@@ -353,9 +353,12 @@ the simulator's burst workload — 4 requests pinned to 8192 output tokens plus 
 
 | Configuration | Short P50 | Short P99 | Long P50 | Long P99 | Makespan |
 |---|---:|---:|---:|---:|---:|
-| `--scheduling-policy fcfs` | 57.93 s | 80.05 s | 66.09 s | 66.09 s | 80.1 s |
-| `--scheduling-policy priority` (short requests → lower priority values) | **8.00 s** | **43.87 s** | 86.28 s | 89.52 s | 89.5 s |
-| Change | −86% | **−45%** | +31% | **+35%** | +12% |
+| `--scheduling-policy fcfs` | 56.72 ± 0.24 s | 78.43 ± 0.58 s | 64.45 ± 0.60 s | 64.45 ± 0.60 s | 78.44 ± 0.58 s |
+| `--scheduling-policy priority` (short requests → lower priority values) | **7.98 ± 0.06 s** | **43.21 ± 1.31 s** | 86.21 ± 0.43 s | 89.94 ± 0.49 s | 89.94 ± 0.49 s |
+| Change (mean) | −85.9% | **−44.9%** | +33.8% | **+39.6%** | +14.7% |
+
+Three runs per configuration. Run-to-run spread is 0.06–1.3 s against effects of 35–80 s, so
+the direction and magnitude are well outside the noise.
 
 Against the simulator's prediction for the same step (v1 → v2: short P99 −51.2%, long P99
 +53.1%), the real engine reproduces **both the direction and the rough magnitude** of the
@@ -380,9 +383,18 @@ Two failure modes this run surfaced, both now regression-tested:
    *opposite* sign — and would have been reported as "priority scheduling makes tail latency
    worse" if the direction had not been checked against `vllm serve --help`.
 
-Caveats: one model, one GPU, one run per configuration, one workload shape. The effects
-(−45%, +35%) are far larger than the between-run spread observed in the pilot runs, but n=1
-per configuration is n=1; treat the magnitudes as indicative and the *sign* as established.
+Caveats: one model, one GPU, one workload shape. n=3 per configuration with a spread of
+0.06–1.3 s against effects of 35–80 s; treat the magnitudes as solid for *this* hardware and
+workload, not as universal constants.
+
+**Real prefill/decode disaggregation: attempted, did not come up.** Both half-servers start
+under vLLM 0.10.2's `P2pNcclConnector` with a matching `kv_connector_extra_config.http_port`,
+but the second rank fails at `zmq.error.ZMQError: Address already in use` on the connector's
+handshake port when both ranks share a host. The in-tree connector exposes no config key for
+that port (`get_from_extra_config` accepts only `proxy_ip`, `proxy_port`, `mem_pool_size_gb`,
+`send_type`, `nccl_num_channels`), and vLLM's documented P/D examples assume one rank per
+node. So no end-to-end split number is reported. The transfer cost such a split would pay on
+this hardware is measured directly in Part 3 (23,979 MiB/s over PCIe P2P).
 
 ## Scope and limitations
 
