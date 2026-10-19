@@ -472,15 +472,63 @@ single absolute threshold is. So the specific complaint ("0.02 becomes 100% fals
 What this does **not** fix, and what the reviewer is right about: the score is still a *character
 4-gram* statistic. It detects **literal** repetition; semantic drift — text that stays fluent and
 non-repetitive but wanders off the topic, or contradicts itself — is invisible to it at any
-threshold. Catching that needs a semantic criterion (semantic entropy over sampled continuations
-with bidirectional entailment, or an entailment/consistency check), which requires an NLI model and
-is a different order of work than a counting statistic. The honest position is that this monitor
-covers the *repetition* failure mode well, is now portable across models on the false-positive side,
-and does **not** cover semantic degeneration at all — it should be deployed alongside a semantic
-check, not instead of one.
+threshold. §5.7 reports what happened when we implemented the obvious remedy.
 
 Raw data: `docs/results/quality_relative_threshold.json`; scan:
 `loi/taskflow/experiments/relative_threshold_scan.py`.
+
+### 5.7 Semantic entropy: implemented, and why it does not substitute here
+
+The obvious remedy for that gap is semantic entropy: sample N continuations, cluster them by
+**bidirectional entailment** (equivalent iff each entails the other), and take the entropy of the
+cluster distribution. We implemented it (`measure_semantic_entropy.py`) and report the outcome
+including where it fails.
+
+**A built-in control is what makes the result trustworthy.** Greedy decoding is deterministic, so
+replicating one greedy sample N times must collapse to **one** cluster with **H = 0**. The first run
+did not: identical strings were scattered into 8 clusters, because the equivalence oracle refused to
+call identical text equivalent. That control is the reason we did not publish a saturated metric as a
+finding.
+
+**The oracle self-test, and its verdict.** Before use, three probes run — identical text, a
+near-paraphrase, and unrelated text. A usable equivalence oracle must satisfy
+`identical ≫ unrelated`:
+
+| Probe, 200-token Chinese, off-the-shelf multilingual XNLI | entailment probability |
+|:---|---:|
+| identical text vs itself | **0.143** |
+| near-paraphrase | 0.019 |
+| unrelated text | 0.017 |
+| gap (identical − unrelated) | **0.127** |
+
+Identical text scoring 0.14 against unrelated at 0.02 leaves no room to place a threshold, so the run
+is recorded with `trustworthy: false`. The artifact carries that flag; the numbers below are
+descriptive only.
+
+| Configuration | Semantic entropy (norm.) | Clusters | Character 4-gram repeat |
+|:---|---:|---:|---:|
+| healthy (temp 0.9) | 0.889 | 7.0 | **0.0036** |
+| low entropy (temp 0.2) | 0.773 | 6.0 | 0.0093 |
+| greedy | **0.000** | 1.0 | 0.0057 |
+| repetition-induced loop | 0.868 | 6.7 | **0.6987** |
+
+**It does not separate the groups: healthy 0.889 vs degenerate 0.868 is 1.02×, while the 4-gram metric
+separates the same two groups by 194×.** With an unusable oracle the entropy degenerates into
+"number of distinct samples" and saturates near 1.0.
+
+**The deeper reason is regime mismatch, not a weak oracle.** Semantic entropy was designed for *short
+factual answers*, where correct responses collapse into a few semantic clusters. For 200-token
+open-ended creative continuations at temperature 0.9, **every sample is legitimately different** —
+high semantic entropy is the correct reading of healthy output, not a symptom of degeneration. Even a
+perfect entailment oracle would give H ≈ 1 for the healthy group here, so the metric cannot serve as
+an alarm in this regime: it measures *diversity*, and diversity is exactly what this workload wants.
+
+The honest conclusion: the reviewer's diagnosis stands — character 4-grams cannot see semantics — but
+the proposed remedy does not transfer to long-form generation. It needs either the short-answer regime
+it was designed for, or a different construct entirely (checking output against a stated outline or
+facts is a task-specific criterion, not a generic detector). This section is a negative result about
+the remedy, not a defense of the existing metric. Raw data:
+`docs/results/semantic_entropy.json`; tests: `loi/taskflow/tests/test_semantic_entropy.py`.
 
 ---
 
@@ -535,10 +583,13 @@ central scheduling claim verified against a real engine rather than left as a si
   the *instrument* is the deliverable and the *number* is a starting point.
 - **Quality calibration** used 1200-token segments, 4 Chinese creative-writing prompts, and
   induced rather than organic degeneration. **Semantic degeneration — drift that stays fluent and
-  non-repetitive — is invisible to a character 4-gram statistic at any threshold** and needs a
-  semantic criterion (e.g. semantic entropy with bidirectional entailment). The relative-threshold
-  result in §5.6 fixes *portability across models*, not *coverage of failure modes*; the two
-  problems are independent and only the first is solved here.
+  non-repetitive — is invisible to a character 4-gram statistic at any threshold.** We implemented
+  the natural remedy (§5.7) and it did not work here: the off-the-shelf NLI oracle fails an
+  identical-text self-test (entailment 0.14 vs 0.02 for unrelated), and more fundamentally the
+  metric measures *diversity*, which is healthy in open-ended creative generation. So
+  "semantic drift is uncovered" remains true, and now has a recorded negative result behind it
+  rather than a suggestion. The relative-threshold result in §5.6 fixes *portability across
+  models*, not *coverage of failure modes*.
 - **The simulator models scheduling, not kernels.** Its absolute latencies are properties of its
   model; only relative comparisons under identical assumptions carry over, which is precisely what
   §5.2 tests.
@@ -565,8 +616,9 @@ Everything in this paper is regenerable from the repository:
 | Same-host P/D split (§5.3) | `disagg_proxy.py` + `SharedStorageConnector` over `/dev/shm` → `engine_disagg_ab.json`, `engine_{colocated,disagg}_r{1,2}.json` |
 | Quality calibration (§5.6) | `calibrate_quality_threshold.py` → `quality_threshold{,_7b}.json`; `relative_threshold_scan.py` → `quality_relative_threshold.json` |
 | Swap economics (§5.5) | `loi/kv/experiments/measure_swap_reuse.py` → `swap_reuse.json` |
+| Semantic entropy (§5.7) | `loi/taskflow/experiments/measure_semantic_entropy.py` → `semantic_entropy.json` |
 
-Test suite: `python -m pytest` → **54 passed**. Every table in the README is tagged *simulated*,
+Test suite: `python -m pytest` → **60 passed**. Every table in the README is tagged *simulated*,
 *analytic*, *measured*, or *executed*, and the repository ships no number whose provenance is
 unstated.
 

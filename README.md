@@ -17,7 +17,7 @@
 
 **Status.** *Measured* on real hardware: the A800 decode/prefill/overlap calibration (§3.5), the KV-transfer cost on two topologies — PCIe P2P and a public gateway (§3.3), the quality-threshold calibration on 1.5B and 7B models (§3.7), and the **real-engine scheduling comparison on vLLM** (§3.1b). *Simulated*, deterministically and with fixed seeds: scheduling tail latency and starvation (§3.1–§3.2), the disaggregation latency table (§3.3), KV capacity/cache (§3.4), and the end-to-end pipeline (§3.8). §6 restates this per table.
 
-**Evidence.** **54 regression tests** (`python -m pytest` → `54 passed`); every simulated table regenerates from `scripts/run_all_experiments.py` into `docs/results/experiment_results.json`; and a CI guard (`scripts/check_results_drift.py`, §4) fails the build when a documented number stops matching what the code produces.
+**Evidence.** **60 regression tests** (`python -m pytest` → `60 passed`); every simulated table regenerates from `scripts/run_all_experiments.py` into `docs/results/experiment_results.json`; and a CI guard (`scripts/check_results_drift.py`, §4) fails the build when a documented number stops matching what the code produces.
 
 ---
 
@@ -478,11 +478,26 @@ At **k = 3** both models give 0% false positives with 75%/50% detection — vers
 *and 100% false positives* for the best absolute threshold. Every k from 3 to 25 is
 zero-false-positive on both models; no single absolute threshold is.
 
-**What this does not fix:** the score is still a *character* statistic. It catches **literal**
-repetition; semantic drift — fluent, non-repetitive text that wanders off topic — is invisible
-to it at any threshold and needs a semantic criterion (semantic entropy over sampled
-continuations with bidirectional entailment). The relative threshold fixes *portability*, not
-*coverage*; deploy this alongside a semantic check, not instead of one.
+**What this does not fix: semantic drift.** The score is still a *character* statistic, so
+fluent, non-repetitive text that wanders off topic is invisible to it at any threshold.
+
+**We implemented the obvious remedy and it did not work — that is the result.** Semantic entropy
+(sample N continuations, cluster by bidirectional entailment, take the entropy of the cluster
+distribution) needs a reliable equivalence oracle, and the off-the-shelf multilingual XNLI model
+fails a self-test on this text length: **identical** 200-token Chinese text gets entailment
+**0.143** against **0.017** for unrelated text — no room to place a threshold. The artifact
+records `trustworthy: false`. The resulting entropies then fail to separate the groups —
+healthy **0.889** vs repetition-loop **0.868** (1.02×) — while the 4-gram metric separates the
+same two by **194×**.
+
+The deeper reason is regime mismatch, not a weak oracle: semantic entropy was designed for *short
+factual answers*, where correct answers collapse into a few clusters. In 200-token open-ended
+creative writing **every sample is legitimately different**, so high entropy is the correct
+reading of healthy output. The metric measures *diversity*, and diversity is what this workload
+wants. A usable check for semantic drift has to be task-specific (output vs. a stated outline or
+facts), not a generic detector. A built-in control — replicating one greedy sample must collapse
+to a single cluster — is what caught this; the first run reported 8 clusters for 8 identical
+strings.
 
 `loi/taskflow/experiments/calibrate_quality_threshold.py` runs the calibration against your
 own model and corpus; `relative_threshold_scan.py` checks whether the relative form transfers.

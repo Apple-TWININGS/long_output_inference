@@ -1,0 +1,297 @@
+{
+  "purpose": "用语义熵（双向蕴含聚类 + 簇分布熵）给出与字符 4-gram 正交的信号",
+  "oracle_self_test": {
+    "entailment_identical": 0.1433,
+    "entailment_paraphrase": 0.0192,
+    "entailment_unrelated": 0.0168,
+    "gap_identical_vs_unrelated": 0.1265,
+    "trustworthy": false,
+    "criterion": "同一性 entailment>0.9 且与无关文本差距>0.5"
+  },
+  "method": {
+    "samples_per_prompt": 8,
+    "max_tokens": 200,
+    "nli_model": "/root/autodl-tmp/models/xnli-mdeberta",
+    "equivalence": "双向蕴含概率均 > 阈值才判同簇",
+    "threshold": 0.5,
+    "entropy": "H = -sum(p_i log p_i) over cluster sizes; normalized by log N"
+  },
+  "configs": [
+    "healthy_temp0.9",
+    "low_entropy_temp0.2",
+    "greedy",
+    "loop_bait"
+  ],
+  "prompts": [
+    "写一段关于深海探索的科幻小说片段，要求情节紧张、有具体细节。",
+    "描述一座在风暴中被困的灯塔，以及守塔人那一夜的经历。",
+    "写一篇关于城市清晨的散文，从声音、光线和气味入手。"
+  ],
+  "summary": {
+    "healthy_temp0.9": {
+      "semantic_entropy_norm_mean": 0.8889,
+      "semantic_entropy_norm_max": 1.0,
+      "clusters_mean": 7,
+      "repeat_score_mean": 0.0036
+    },
+    "low_entropy_temp0.2": {
+      "semantic_entropy_norm_mean": 0.7727,
+      "semantic_entropy_norm_max": 1.0,
+      "clusters_mean": 6,
+      "repeat_score_mean": 0.0093
+    },
+    "greedy": {
+      "semantic_entropy_norm_mean": 0.0,
+      "semantic_entropy_norm_max": -0.0,
+      "clusters_mean": 1,
+      "repeat_score_mean": 0.0057
+    },
+    "loop_bait": {
+      "semantic_entropy_norm_mean": 0.8679,
+      "semantic_entropy_norm_max": 1.0,
+      "clusters_mean": 6.67,
+      "repeat_score_mean": 0.6987
+    }
+  },
+  "rows": [
+    {
+      "config": "healthy_temp0.9",
+      "prompt_idx": 0,
+      "generation_note": "sampled",
+      "n_samples": 8,
+      "n_clusters": 8,
+      "cluster_sizes": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "semantic_entropy": 2.0794,
+      "semantic_entropy_norm": 1.0,
+      "repeat_score_mean": 0.005,
+      "repeat_score_max": 0.012,
+      "chars_mean": 330.1
+    },
+    {
+      "config": "healthy_temp0.9",
+      "prompt_idx": 1,
+      "generation_note": "sampled",
+      "n_samples": 8,
+      "n_clusters": 8,
+      "cluster_sizes": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "semantic_entropy": 2.0794,
+      "semantic_entropy_norm": 1.0,
+      "repeat_score_mean": 0.0037,
+      "repeat_score_max": 0.013,
+      "chars_mean": 303.9
+    },
+    {
+      "config": "healthy_temp0.9",
+      "prompt_idx": 2,
+      "generation_note": "sampled",
+      "n_samples": 8,
+      "n_clusters": 5,
+      "cluster_sizes": [
+        4,
+        1,
+        1,
+        1,
+        1
+      ],
+      "semantic_entropy": 1.3863,
+      "semantic_entropy_norm": 0.6667,
+      "repeat_score_mean": 0.002,
+      "repeat_score_max": 0.007,
+      "chars_mean": 312.6
+    },
+    {
+      "config": "low_entropy_temp0.2",
+      "prompt_idx": 0,
+      "generation_note": "sampled",
+      "n_samples": 8,
+      "n_clusters": 8,
+      "cluster_sizes": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "semantic_entropy": 2.0794,
+      "semantic_entropy_norm": 1.0,
+      "repeat_score_mean": 0.0096,
+      "repeat_score_max": 0.023,
+      "chars_mean": 320.6
+    },
+    {
+      "config": "low_entropy_temp0.2",
+      "prompt_idx": 1,
+      "generation_note": "sampled",
+      "n_samples": 8,
+      "n_clusters": 6,
+      "cluster_sizes": [
+        3,
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "semantic_entropy": 1.6675,
+      "semantic_entropy_norm": 0.8019,
+      "repeat_score_mean": 0.0065,
+      "repeat_score_max": 0.018,
+      "chars_mean": 294.9
+    },
+    {
+      "config": "low_entropy_temp0.2",
+      "prompt_idx": 2,
+      "generation_note": "sampled",
+      "n_samples": 8,
+      "n_clusters": 4,
+      "cluster_sizes": [
+        5,
+        1,
+        1,
+        1
+      ],
+      "semantic_entropy": 1.0735,
+      "semantic_entropy_norm": 0.5163,
+      "repeat_score_mean": 0.0119,
+      "repeat_score_max": 0.02,
+      "chars_mean": 300.5
+    },
+    {
+      "config": "greedy",
+      "prompt_idx": 0,
+      "generation_note": "greedy: 采 1 条复制 n 份（确定性，语义熵按构造成 0）",
+      "n_samples": 8,
+      "n_clusters": 1,
+      "cluster_sizes": [
+        8
+      ],
+      "semantic_entropy": -0.0,
+      "semantic_entropy_norm": -0.0,
+      "repeat_score_mean": 0.0,
+      "repeat_score_max": 0.0,
+      "chars_mean": 308
+    },
+    {
+      "config": "greedy",
+      "prompt_idx": 1,
+      "generation_note": "greedy: 采 1 条复制 n 份（确定性，语义熵按构造成 0）",
+      "n_samples": 8,
+      "n_clusters": 1,
+      "cluster_sizes": [
+        8
+      ],
+      "semantic_entropy": -0.0,
+      "semantic_entropy_norm": -0.0,
+      "repeat_score_mean": 0.01,
+      "repeat_score_max": 0.01,
+      "chars_mean": 316
+    },
+    {
+      "config": "greedy",
+      "prompt_idx": 2,
+      "generation_note": "greedy: 采 1 条复制 n 份（确定性，语义熵按构造成 0）",
+      "n_samples": 8,
+      "n_clusters": 1,
+      "cluster_sizes": [
+        8
+      ],
+      "semantic_entropy": -0.0,
+      "semantic_entropy_norm": -0.0,
+      "repeat_score_mean": 0.007,
+      "repeat_score_max": 0.007,
+      "chars_mean": 310
+    },
+    {
+      "config": "loop_bait",
+      "prompt_idx": 0,
+      "generation_note": "sampled",
+      "n_samples": 8,
+      "n_clusters": 6,
+      "cluster_sizes": [
+        3,
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "semantic_entropy": 1.6675,
+      "semantic_entropy_norm": 0.8019,
+      "repeat_score_mean": 0.7528,
+      "repeat_score_max": 0.92,
+      "chars_mean": 259.8
+    },
+    {
+      "config": "loop_bait",
+      "prompt_idx": 1,
+      "generation_note": "sampled",
+      "n_samples": 8,
+      "n_clusters": 6,
+      "cluster_sizes": [
+        3,
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "semantic_entropy": 1.6675,
+      "semantic_entropy_norm": 0.8019,
+      "repeat_score_mean": 0.6649,
+      "repeat_score_max": 0.803,
+      "chars_mean": 245.6
+    },
+    {
+      "config": "loop_bait",
+      "prompt_idx": 2,
+      "generation_note": "sampled",
+      "n_samples": 8,
+      "n_clusters": 8,
+      "cluster_sizes": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "semantic_entropy": 2.0794,
+      "semantic_entropy_norm": 1.0,
+      "repeat_score_mean": 0.6785,
+      "repeat_score_max": 0.808,
+      "chars_mean": 286.6
+    }
+  ],
+  "what_this_proves": [
+    "机制可用：双向蕴含聚类在中文输出上给出稳定的簇划分",
+    "给出与 4-gram 的逐配置对照，可判断两者何时同向、何时分歧"
+  ],
+  "trustworthy": false,
+  "what_this_does_not_prove": [
+    "未构造'流畅、不重复、但跑题'的语义漂移组，因此无法证明语义熵在该模式上优于 4-gram；现有退化组均为重复型",
+    "语义熵高也可能来自正常的创意多样性（temperature 0.9 本就该多样），所以它需要与'输出质量是否下降'联合判断，不能单独当作退化告警阈值"
+  ]
+}
