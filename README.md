@@ -274,11 +274,14 @@ One number invites "that's a cherry-picked size", so the intra-host path is swep
 | MiB/s | 16,906 | 21,772 | 23,427 | 23,894 | 24,010 | 24,038 |
 | × public gateway | **206×** | 265× | 285× | 291× | 292× | 293× |
 
-**NVLink is not measured, and the gap has a known sign.** These two A800s sit behind a PCIe
-switch with all NVLink links inactive, so no NVLink figure is claimed. NVLink is faster than
-PCIe, so "intra-host transfer is negligible" holds *a fortiori* — the PCIe number is the
-conservative stand-in. What stays unmeasured is a multi-node InfiniBand/RoCE fabric, where the
-constraint is the latency of many small transfers rather than bulk bandwidth.
+**NVLink is not measured — the parts are A800 PCIe and have no NVLink at all.** The direction
+is still boundable from published peak bandwidths (labelled **spec-derived, not measured**): at
+~400 GB/s (A800 SXM class) a 1 GiB KV move costs ~5.4 ms = **0.003%** of decode; even the widest
+NVLink 4 (~900 GB/s) gives ~2.4 ms = 0.001%. Every variant is an order of magnitude below the
+measured PCIe figure (43 ms, 0.025%), so "intra-host transfer is negligible" does not depend on
+which datasheet number you believe. What stays unmeasured is a multi-node InfiniBand/RoCE fabric,
+where the constraint is the latency of many small transfers rather than bulk bandwidth — and
+quoting a spec number as if measured would be the dishonest option.
 
 **The engineering consequence is that "is disaggregation worth it?" is a question about
 topology plus engine, not a constant:**

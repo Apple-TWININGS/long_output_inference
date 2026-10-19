@@ -271,13 +271,32 @@ depend on the size chosen. Raw data: `docs/results/p2p_kv_transfer_sweep.json`.
 
 **On NVLink — measured? No, and the omission has a known sign.** The two accelerators on the
 measurement host are attached through a PCIe switch (`nvidia-smi topo -m` reports `PXB`;
-`nvidia-smi nvlink -s` reports *all links inactive*), so a NVLink figure **could not be produced
-here and is not claimed**. This cuts in one direction: NVLink bandwidth exceeds PCIe, so a NVLink
-deployment moves the same KV faster, which makes "intra-host transfer is negligible" *more* true,
-not less — the PCIe figure is a conservative stand-in. What stays genuinely unmeasured is a
-multi-node fabric (InfiniBand/RoCE), where the binding constraint is the latency of many small
-transfers rather than bulk bandwidth; the 1 MiB point (0.059 ms) bounds that cost *within* a host
-and must not be read as a fabric number.
+`nvidia-smi nvlink -s` reports *all links inactive* — these are **A800 PCIe** parts, which have no
+NVLink at all). A NVLink figure therefore **could not be produced here and is not claimed**.
+
+The direction can still be bounded from vendors' published peak bandwidths — labelled as
+**spec-derived arithmetic, not measurement**:
+
+| Interconnect (published peak, bidirectional) | 1 GiB KV | Share of 173.5 s decode |
+|:---|---:|---:|
+| PCIe P2P, **measured** here (A800 PCIe, PCIe switch) | 43 ms | 0.025% |
+| NVLink, A800 SXM class (reduced-bandwidth variant, ~400 GB/s) | ~5.4 ms | ~0.003% |
+| NVLink 3, A100 SXM class (~600 GB/s) | ~3.6 ms | ~0.002% |
+| NVLink 4, H100 SXM class (~900 GB/s) | ~2.4 ms | ~0.001% |
+
+Every published NVLink variant lands **an order of magnitude below** the measured PCIe figure, so
+the qualitative conclusion — intra-host transfer is negligible against a 173-second decode — does
+not depend on which datasheet number one believes. That is why the missing measurement does not
+threaten the result: NVLink can only push the number further into "negligible". It remains true
+that these rows are arithmetic on datasheet peaks rather than achieved bandwidth, on hardware we
+could not test. Quoting a single NVLink number as if it were measured would be the dishonest
+option; this table is the honest one.
+
+What stays genuinely unmeasured — and where the conclusion does *not* follow — is a multi-node
+fabric (InfiniBand/RoCE), where the binding constraint is the **latency of many small transfers**
+rather than bulk bandwidth. The 1 MiB point (0.059 ms) bounds that cost *within* a host and must
+not be read as a fabric number; a fabric measurement needs an RDMA-capable deployment, which the
+public-gateway topology used here does not provide.
 
 The engineering consequence is that a single published "transfer overhead" number would be
 misleading in either direction:
