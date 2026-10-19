@@ -1,0 +1,132 @@
+{
+  "topology": "connect.nma1.seetacloud.com:45932 via public SSH gateway",
+  "note": "容器内网 IP 跨机不可路由，因此经公网网关；这不是 RDMA fabric。",
+  "rtt_ms_network": 7.14,
+  "fixed_overhead_ms": 8.48,
+  "bandwidth_mib_s": 64.4,
+  "crossover_mib": 0.547,
+  "crossover_meaning": "低于它由固定开销主导，高于它由带宽主导",
+  "sizes": [
+    {
+      "label": "1 KiB",
+      "bytes": 1024,
+      "seconds": 0.0087,
+      "effective_mib_s": 0.1
+    },
+    {
+      "label": "16 KiB",
+      "bytes": 16384,
+      "seconds": 0.0089,
+      "effective_mib_s": 1.8
+    },
+    {
+      "label": "64 KiB",
+      "bytes": 65536,
+      "seconds": 0.0093,
+      "effective_mib_s": 6.7
+    },
+    {
+      "label": "256 KiB",
+      "bytes": 262144,
+      "seconds": 0.0129,
+      "effective_mib_s": 19.4
+    },
+    {
+      "label": "1 MiB",
+      "bytes": 1048576,
+      "seconds": 0.0195,
+      "effective_mib_s": 51.3
+    },
+    {
+      "label": "4 MiB",
+      "bytes": 4194304,
+      "seconds": 0.0267,
+      "effective_mib_s": 149.9
+    },
+    {
+      "label": "16 MiB",
+      "bytes": 16777216,
+      "seconds": 0.068,
+      "effective_mib_s": 235.2
+    },
+    {
+      "label": "64 MiB",
+      "bytes": 67108864,
+      "seconds": 0.2565,
+      "effective_mib_s": 249.5
+    },
+    {
+      "label": "256 MiB",
+      "bytes": 268435456,
+      "seconds": 3.9725,
+      "effective_mib_s": 64.4
+    }
+  ],
+  "kv_blocks": [
+    {
+      "label": "128 token",
+      "tokens": 128,
+      "mib": 16.0,
+      "seconds": 0.2568,
+      "x_decode_step": 12.12
+    },
+    {
+      "label": "1024 token (1块)",
+      "tokens": 1024,
+      "mib": 128.0,
+      "seconds": 1.9947,
+      "x_decode_step": 94.18
+    },
+    {
+      "label": "8192 token (整请求)",
+      "tokens": 8192,
+      "mib": 1024.0,
+      "seconds": 15.8985,
+      "x_decode_step": 750.64
+    }
+  ],
+  "sharding": [
+    {
+      "chunk_mib": 1,
+      "blocks": 1024,
+      "serial_seconds": 24.58,
+      "concurrency_to_match_one_shot": 2
+    },
+    {
+      "chunk_mib": 4,
+      "blocks": 256,
+      "serial_seconds": 18.06,
+      "concurrency_to_match_one_shot": 1
+    },
+    {
+      "chunk_mib": 16,
+      "blocks": 64,
+      "serial_seconds": 16.43,
+      "concurrency_to_match_one_shot": 1
+    },
+    {
+      "chunk_mib": 64,
+      "blocks": 16,
+      "serial_seconds": 16.03,
+      "concurrency_to_match_one_shot": 1
+    },
+    {
+      "chunk_mib": 256,
+      "blocks": 4,
+      "serial_seconds": 15.92,
+      "concurrency_to_match_one_shot": 1
+    },
+    {
+      "chunk_mib": 1024,
+      "blocks": 1,
+      "serial_seconds": 15.9,
+      "concurrency_to_match_one_shot": 1
+    }
+  ],
+  "one_shot_1gib_s": 15.9,
+  "measurement_notes": [
+    "载荷必须用随机数据：全零可压缩，曾把 16 MiB 测成 264 MiB/s 并带偏拟合。",
+    "中间尺寸（16–64 MiB）存在网关缓冲导致的非单调噪声，稳态带宽取最大载荷。",
+    "固定开销 a 取小载荷平台段中位耗时并扣除本地进程启动开销。"
+  ]
+}

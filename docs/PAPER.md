@@ -298,6 +298,39 @@ rather than bulk bandwidth. The 1 MiB point (0.059 ms) bounds that cost *within*
 not be read as a fabric number; a fabric measurement needs an RDMA-capable deployment, which the
 public-gateway topology used here does not provide.
 
+**So we measured the latency half on the path we do have.** A throughput number alone hides what
+matters for chunked KV: the fixed cost of *each* transfer. Between two containers on the provider's
+public gateway, over one multiplexed connection and with incompressible payloads
+(`crossnode_latency.py`):
+
+| Quantity | Measured |
+|:---|---:|
+| Round-trip latency per command (network, local process start subtracted) | **7.4 ms** |
+| Fixed per-transfer overhead `a` (small-payload plateau) | **8.5 ms** |
+| Steady-state bandwidth `bw` (from a 256 MiB transfer) | **64.4 MiB/s** |
+| Crossover `a = bytes/bw` | **0.55 MiB** |
+
+Below ~0.55 MiB a transfer is latency-bound and costs essentially the same regardless of size; above
+it, bandwidth-bound. Converted to KV on an 8B GQA model:
+
+| Chunk | Volume | Transfer | vs 21.18 ms decode step |
+|:---|---:|---:|---:|
+| 128 tokens | 16 MiB | 0.26 s | 12× |
+| 1024 tokens (one block) | 128 MiB | 2.0 s | 94× |
+| 8192 tokens (whole request) | 1.0 GiB | **15.9 s** | **751×** |
+
+**Sharding the transfer makes it worse, not better**, because `a` is paid per chunk: the same 1 GiB
+sent as 1 MiB chunks costs **24.6 s serially** versus 15.9 s in one shot, and only pipelining about
+two chunks at a time recovers the difference. Any design that fragments KV across a high-latency link
+must overlap transfers, not merely shrink them.
+
+The honest boundary: this is a public SSH gateway, not RDMA. `a` includes SSH protocol overhead and
+`bw` is gateway-limited, so both constants are pessimistic relative to a real fabric. That is the
+right direction for a warning, but it means the *shape* of the model (a latency floor plus a
+bandwidth term) transfers while the constants do not. The measurement also required incompressible
+payloads: an all-zero stream let a 16 MiB transfer appear to run at 264 MiB/s and flattened the fit
+to a zero intercept.
+
 The engineering consequence is that a single published "transfer overhead" number would be
 misleading in either direction:
 

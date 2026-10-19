@@ -274,6 +274,24 @@ One number invites "that's a cherry-picked size", so the intra-host path is swep
 | MiB/s | 16,906 | 21,772 | 23,427 | 23,894 | 24,010 | 24,038 |
 | × public gateway | **206×** | 265× | 285× | 291× | 292× | 293× |
 
+**The latency half, measured on the path we do have.** A throughput number hides the fixed
+cost of each transfer, which is what governs chunked KV. Between two containers over the public
+gateway, one multiplexed connection, incompressible payloads (`crossnode_latency.py`):
+
+| Quantity | Measured |
+|:---|---:|
+| Round-trip latency (network, local start subtracted) | **7.4 ms** |
+| Fixed per-transfer overhead `a` | **8.5 ms** |
+| Steady-state bandwidth (256 MiB transfer) | **64.4 MiB/s** |
+| Crossover `a = bytes/bw` | **0.55 MiB** |
+
+Below ~0.55 MiB a transfer is latency-bound (size barely matters); above it, bandwidth-bound. At
+64.4 MiB/s a 128 MiB KV block takes **2.0 s** (94 decode steps) and a whole 8K request takes
+**15.9 s** (751 steps). And **sharding makes it worse**: the same 1 GiB as 1 MiB chunks costs
+**24.6 s** serially versus 15.9 s in one shot, because the 8.5 ms floor is paid per chunk — only
+pipelining recovers it. Both constants are pessimistic (SSH overhead, gateway rate limit), so the
+*shape* transfers to a real fabric while the numbers do not.
+
 **NVLink is not measured — the parts are A800 PCIe and have no NVLink at all.** The direction
 is still boundable from published peak bandwidths (labelled **spec-derived, not measured**): at
 ~400 GB/s (A800 SXM class) a 1 GiB KV move costs ~5.4 ms = **0.003%** of decode; even the widest
