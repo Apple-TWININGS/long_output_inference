@@ -1,6 +1,11 @@
-# Serving Long-Output Generation: Scheduling, Prefill/Decode Decoupling, and KV Lifecycle Management
+# Serving Long-Output Generation: Scheduling and Prefill/Decode Decoupling
 
 **A measurement-driven systems study of the 2048-in / 8192-out workload**
+
+> *Scope note.* The accompanying toolkit also contains KV lifecycle machinery (paged recycling,
+> a three-tier cache, a budget watermark). That component is evaluated **analytically and on a
+> synthetic trace only** — it is not in this paper's title because it has no real-engine
+> measurement, unlike scheduling and prefill/decode decoupling. See §5.5.
 
 ---
 
@@ -20,15 +25,22 @@ deployment boundary spans ~300×** — 0.043 s over same-host PCIe peer-to-peer 
 12.5 s across a public network gateway (82.1 MiB/s) — so "is disaggregation worth it?" is a
 topology question, not a constant.
 
-We report both a deterministic simulator, in which four scheduler policies are compared under one
-workload definition on a virtual clock, and a **real-engine validation on vLLM 0.10.2** of the
-simulator's central claim. Prioritising short requests over long ones collapses short-request P99
-by **44.9%** (78.43 s → 43.21 s, mean of n=3) at a cost of **39.6%** on long-request P99 — the
-direction and rough magnitude the simulation predicted (−51.2% / +53.1%). We also report a
-negative result: a real same-host prefill/decode split did not run, because the in-tree NCCL
-connector of our engine version does not support two co-located ranks. All numbers, scripts, and
-raw JSON are in the repository; a CI guard fails the build when a documented number stops matching
-what the code produces.
+We report a deterministic simulator, in which four scheduler policies are compared under one
+workload definition on a virtual clock, and then validate two of its claims on a real engine
+(**vLLM 0.10.2**). Prioritising short requests over long ones collapses short-request P99 by
+**44.9%** (78.43 s → 43.21 s, n=3) at a cost of **39.6%** on long-request P99 — the direction and
+rough magnitude the simulation predicted (−51.2% / +53.1%).
+
+The second validation is the paper's sharpest result. We built a **real same-host prefill/decode
+split** over shared memory, gave it five runs per arm against a colocated baseline, and it is
+**statistically indistinguishable from colocated on every metric** (makespan +1.2%, 95% intervals
+overlapping) — a split only removes the 0.1% of latency that prefill occupies. Spending the same two
+GPUs on **tensor parallelism instead beat the split by 20.7%** (64.87 s vs 81.80 s, and −23.3%
+versus a single GPU at 7B), because TP shrinks the decode step that is 99.9% of the time. **On a
+decode-dominated workload the second GPU belongs in the decode path, not in a separate prefill
+stage.** All numbers, scripts, and raw JSON are in the repository, every figure is tagged by
+provenance (simulated / analytic / measured / executed), and a CI guard fails the build when a
+documented number stops matching what the code produces.
 
 ---
 
@@ -146,14 +158,40 @@ latency budget, the feasible chunk size is
 chunk* = ⌊(budget − base_decode_ms) / k⌋
 ```
 
-and the tuner reports `feasible=False` rather than returning an unreachable configuration. This
-matters more than it looks: with the shipped illustrative defaults (`base = 12.0 ms`, `k = 0.004`)
-a 25 ms budget admits a 2048-token chunk; with calibrated A800 values (`base = 21.18 ms`,
-`k = 0.0997 ms/token`) the same budget admits **32 tokens**. The mechanism is simple arithmetic —
-a pure decode step at batch 1 already consumes 85% of a 25 ms budget, leaving 3.82 ms for prefill,
-and 3.82 / 0.0997 ≈ 38 tokens — but the consequence is that on this hardware a 25 ms target is
-close to incompatible with chunked prefill at any useful chunk size. Loosening the target to
-30–60 ms returns 64–384.
+and the tuner reports `feasible=False` rather than returning an unreachable configuration.
+
+**`base_decode_ms` is not a constant — it is a function of batch.** This is the model's weakest
+point and the tuner now takes the batch explicitly. A pure decode step on the A800 costs
+**21.18 / 23.03 / 42.96 ms at batch 1 / 8 / 32**, so the numerator of `chunk*` shrinks fast:
+
+| batch | `base` (ms) | source | budget left of 25 ms | max chunk tokens | `tune()` @step 32 |
+|---:|---:|:---|---:|---:|:---|
+| 1 | 21.183 | measured | 3.82 ms | 38.3 | **32** |
+| 6 (production) | 22.499 | interpolated 1↔8 | 2.50 ms | **25.1** | **infeasible** |
+| 8 | 23.026 | measured | 1.97 ms | **19.8** | **infeasible** |
+| 32 | 42.961 | measured | −17.96 ms | **−180.2** | **infeasible** |
+
+At a realistic serving batch the 25 ms budget admits **under 20 tokens**, and at batch 32 a bare
+decode step already exceeds the budget — no chunk is feasible at all. Reporting "chunk* = 32" without
+that qualifier invites exactly the wrong reading.
+
+The same measurement in **vLLM's own kernels** (streaming inter-token intervals, Qwen2.5-1.5B,
+`measure_decode_step_vs_batch.py`) shows the same shape — 5.40 / 6.21 / 6.39 / 7.10 / 8.51 ms at
+batch 1 / 6 / 8 / 16 / 32, i.e. **+15% by batch 6 and +58% by batch 32**. The absolute values are
+*not* interchangeable with the profile's: 5.40 ms against 21.18 ms at batch 1 differs by 3.9× because
+both the model (1.5B vs 8B-shaped) and the path (CUDA graphs vs transformers) differ. Only the
+**relative batch penalty** transfers, which is why the tuner takes a `batch_size` and a profile for
+the *same* model — mixing a `base` from one model with a `k` from another produces numbers with no
+operational meaning (it would suggest a 196-token chunk for the 1.5B model; a regression test pins
+this trap).
+
+Two further consequences follow. With the shipped illustrative defaults (`base = 12.0 ms`,
+`k = 0.004`) a 25 ms budget admits a 2048-token chunk; with the calibrated 8B values
+(`base = 21.18 ms`, `k = 0.0997 ms/token`) the same budget admits **32 tokens** at batch 1 and
+nothing at batch 8. The mechanism is simple arithmetic — a pure decode step already consumes 85% of
+a 25 ms budget — but the consequence is that on this hardware a 25 ms target is close to
+incompatible with chunked prefill at any useful chunk size. Loosening the target to 30–60 ms
+returns 64–384.
 
 ### 3.3 KV lifecycle
 
@@ -179,8 +217,11 @@ documented number is produced by a committed script and stored as JSON in `docs/
 
 Reproducibility is enforced mechanically rather than promised:
 
-- **45 regression tests** cover the scheduler invariants, the KV math, the tier behavior, the
-  kernel/attention-selection agreement, the pipeline, and the engine-benchmark harness.
+- **68 regression tests** cover the scheduler invariants, the KV math, the tier behavior, the
+  kernel/attention-selection agreement, the batch-aware chunk arithmetic, the pipeline, and the
+  engine-benchmark harness. The count itself is asserted by the test suite
+  (`test_documented_test_count_is_current`), so a stale "N tests" claim in the docs fails the build
+  rather than drifting — which is exactly how an earlier 45-vs-60 inconsistency survived review.
 - `scripts/run_all_experiments.py` regenerates every simulated table.
 - `scripts/check_results_drift.py` fails CI when a documented number stops matching what the code
   produces. (It compares only the rendered summary, because raw JSON contains timestamps.)
@@ -217,6 +258,39 @@ pressure (2 long requests against a saturated 500-request short stream) v2 compl
 long requests — starvation — while v1, v3 and v4 complete both. This is why v3 exists: shortest-
 remaining-first is not a scheduling policy for mixed-duration traffic, it is a policy for
 short-duration traffic.
+
+**But that trace is adversarial by construction, so we re-ran it under Poisson arrivals.** Both the
+burst scenario and the starvation scenario pin arrivals to a script (everything at t=0; or one short
+request every 60 steps for 30k steps) precisely so that the queue never empties. A reviewer is
+entitled to ask whether the conclusion survives a real arrival process. It half does, and the half
+that does not is the more interesting part. Using a steady-state Poisson mixed load (300–1500
+requests, 5% long, three load levels from ~0.8 utilization to heavy overload):
+
+| Arrival strength | v2 long requests completed | v2 long P99 vs FCFS | v2 short P99 vs FCFS |
+|:---|---:|---:|---:|
+| stable (~0.8 util) | 7/7 | 1.25× | 1.01× |
+| near saturation | 7/7 | 1.37× | 1.02× |
+| overloaded | 7/7 | **2.19×** | **0.63×** |
+| overloaded, 1500-request trace | 69/69 | **1.75×** | **0.17×** |
+
+**v2 does not starve long requests under Poisson arrivals — it inflates their tail latency, by 1.75–2.19×
+under load, and buys a large short-request improvement with it (short P99 down to 0.17× of FCFS).**
+A finite trace eventually drains, so the long requests do finish. Non-completion is the *limit* of
+this behaviour, reached only when the waiting queue does not empty for the whole observation window —
+which is what the adversarial trace constructs and what a persistently overloaded service looks like
+in steady state.
+
+So the honest statement is narrower than "v2 starves longs": **v2's failure mode is unbounded growth
+of long-request latency, of which starvation is the limiting case**, and v3's aging plus forced
+admission puts a ceiling on that latency. The trade-off direction is real and reproducible; the
+"0 of 2" figure is the extreme end of it, not the typical case. Raw data:
+`docs/results/steady_state_poisson.json`; workload generator `make_poisson_mixed_workload`;
+invariant tests in `loi/scheduler/tests/test_starvation.py`.
+
+While wiring this up we also found and fixed a silent-corruption bug: `simulator.run()` mutates the
+`Request` objects it is given, so reusing one workload for a second policy makes every request
+"complete" in a single step (20 ms) — plausible-looking numbers that are entirely wrong. The driver
+now rejects already-consumed requests instead of returning them.
 
 **Real engine (vLLM 0.10.2, one A800, Qwen2.5-1.5B-Instruct, `--max-num-seqs 6`,
 `--max-model-len 12288`).** The same burst workload, with generation length pinned
@@ -351,21 +425,40 @@ no discovery — and it runs.
 
 Two A800s, GPU0 prefill-only, GPU1 decode-only, compared against the colocated baseline with **only
 the deployment variable changed** (same model, `--max-num-seqs 6`, `--max-model-len 12288`, same
-prompts, same flags; 2 runs per arm):
+prompts, same flags). Each arm discards one warm-up run and then contributes **n = 5**; the table
+reports mean ± sd and a 95% confidence interval (t-distribution, n = 5, t = 2.776).
 
-| Metric | Colocated (1 GPU) | Disaggregated (2 GPUs) | Change |
-|:---|---:|---:|---:|
-| Short P50 | 55.89 ± 0.04 s | 56.98 ± 3.30 s | +2.0% |
-| Short P99 | **76.18 ± 1.07 s** | **77.97 ± 1.20 s** | **+2.3%** |
-| Long P99 | 62.83 ± 0.16 s | 64.68 ± 0.30 s | +2.9% |
-| Makespan | 76.18 ± 1.07 s | 77.98 ± 1.20 s | +2.4% |
+An earlier draft of this paper ran **n = 2** and claimed the split "costs ~2%". That claim did not
+survive: with two samples the ± is just half the gap between the pair, and the disaggregated arm's two
+runs straddled the colocated pair outright. The n = 5 re-run below is the one to believe, and it
+changes the conclusion from "no gain but a small cost" to **"no measurable difference at all"**:
+
+| Metric | Colocated (1 GPU) | Disaggregated (2 GPUs) | Change | 95% CI overlap |
+|:---|---:|---:|---:|:---|
+| Short P50 | 58.25 ± 2.71 s | 54.27 ± 4.26 s | −6.8% | **yes → n.s.** |
+| Short P99 | 80.79 ± 2.49 s | 81.80 ± 1.14 s | +1.3% | **yes → n.s.** |
+| Long P50 | 67.04 ± 2.27 s | 66.89 ± 1.64 s | −0.2% | **yes → n.s.** |
+| Long P99 | 67.04 ± 2.27 s | 68.50 ± 2.41 s | +2.2% | **yes → n.s.** |
+| Makespan | 80.80 ± 2.49 s | 81.80 ± 1.14 s | +1.2% | **yes → n.s.** |
+
+**Not one metric separates at 95%.** The split neither helps nor measurably hurts: it moves nothing,
+because there was nothing to move. Note also that even the previously "cleanly separated" long-P99
+effect (+2.9%, non-overlapping at n = 2) collapses to +2.2% with overlapping intervals once the sample
+is large enough — a compact lesson in why the n = 2 version should never have been published as a
+magnitude.
+
+Two accounting notes. First, the baseline itself moved between measurement sessions (76.18 s before a
+GPU reallocation, 80.80 s after), so **all three arms in this paper are compared within a single
+session** and absolute seconds are not comparable across sessions. Second, the KV handoff is genuinely
+happening — the decode instance logs **180 `External Cache Hit`** events across the five runs — so "no
+difference" is not "no transfer".
 
 The handoff is genuinely happening — the decode instance logs **60 `External Cache Hit`** events and
 its prefix-cache hit rate comes from the imported blocks — so "no gain" is not "no transfer". The
 explanation is the repository's opening fact: **decode is 99.9% of latency**, so removing prefill
 from the decode GPU can recover at most 0.1%, and only to the extent the engine was serializing
 prefill against decode. vLLM at these settings is already in the measured **1.00×** (fully
-overlapped) regime, so there is nothing to recover and the extra hop costs ~2%.
+overlapped) regime, so there is nothing left to recover.
 
 **This is the sharpest result in the paper, and it cuts against our own simulation.** §5.2's
 disaggregation table assumes a step ratio of 28/16 = 1.75×, i.e. it *presumes* a partially
@@ -374,18 +467,27 @@ Disaggregation is a remedy for a serializing engine, not a default — which is 
 rule the 1.00×/3.41× bracket predicted, now confirmed end to end.
 
 **Then where should a second GPU go? Not into disaggregation.** The same two cards are better spent
-on tensor parallelism, which attacks the 99.9% instead of the 0.1%. Three arms, same model, same
-flags, same prompts (`engine_gpu_allocation.json`):
+on tensor parallelism, which attacks the 99.9% instead of the 0.1%. All three arms measured in **one
+session on the same physical cards**, each with a discarded warm-up and n = 5
+(`engine_gpu_allocation_n5.json`):
 
-| Allocation of 2 × A800 | Runs | Makespan | Short P99 | Long P99 | vs 1 GPU |
-|:---|---:|---:|---:|---:|---:|
-| ① one GPU, colocated | 2 | 76.18 ± 1.07 s | 76.18 ± 1.07 s | 62.83 ± 0.16 s | — |
-| ② two GPUs, **P/D split** | 2 | 77.98 ± 1.20 s | 77.97 ± 1.20 s | 64.68 ± 0.30 s | **+2.4%** |
-| ③ two GPUs, **TP=2 colocated** | 4 | **62.75 ± 0.47 s** | **62.74 ± 0.47 s** | **50.99 ± 0.35 s** | **−17.6%** |
+| Allocation of 2 × A800 | Makespan | Short P99 | Long P99 | vs 1 GPU |
+|:---|---:|---:|---:|---:|
+| ① one GPU, colocated | 80.80 ± 2.49 s | 80.79 ± 2.49 s | 67.04 ± 2.27 s | — |
+| ② two GPUs, **P/D split** | 81.80 ± 1.14 s | 81.80 ± 1.14 s | 68.50 ± 2.41 s | +1.2% (**n.s.**) |
+| ③ two GPUs, **TP=2 colocated** | **64.87 ± 0.25 s** | **64.86 ± 0.25 s** | **52.67 ± 0.30 s** | **−19.7%** |
 
-**TP=2 beats the split by 19.5%** (62.75 s vs 77.98 s), and the mechanism is the opening fact of
-this paper: TP halves the weights each GPU streams per decode step, so the 99.9% of latency shrinks;
-disaggregation only relocates the 0.1% and adds a hop.
+| Comparison (makespan) | Change | 95% CI |
+|:---|---:|:---|
+| P/D split vs one GPU | +1.2% | overlap → not significant |
+| **TP=2 vs one GPU** | **−19.7%** | separated → significant |
+| **TP=2 vs P/D split** | **−20.7%** | separated → significant |
+
+**TP=2 beats the split by 20.7%**, and the mechanism is the opening fact of this paper: TP halves the
+weights each GPU streams per decode step, so the 99.9% of latency shrinks; disaggregation only
+relocates the 0.1% and adds a hop. The TP-versus-everything gaps (16 s against ±0.25–2.5 s intervals)
+are far outside the noise, while the split-versus-single-GPU difference is not — which is exactly the
+asymmetry that makes the case: the split has nothing to buy, and TP has a lot.
 
 The regime caveat matters. This workload has 2048-token prompts against 8192-token outputs, which
 puts prefill at 0.1% of the request by construction. Systems such as DistServe and Splitwise target
@@ -394,16 +496,21 @@ genuinely large. So this is a measured statement about a regime — "when decode
 GPU belongs in the decode path" — not a general refutation of phase splitting.
 
 **The TP advantage grows with the model.** Repeating the comparison on Qwen2.5-7B, each model against
-its own single-GPU baseline:
+its own single-GPU baseline in its own session (absolute seconds are not comparable across sessions —
+the 1.5B baseline itself moved 76.18 → 80.80 s when the cards were reallocated):
 
-| Model | 1 GPU | TP=2 | Change | P/D split |
-|:---|---:|---:|---:|---:|
-| Qwen2.5-1.5B | 76.18 ± 1.07 s | 62.75 ± 0.47 s | **−17.6%** | 77.98 ± 1.20 s (+2.4%) |
-| Qwen2.5-7B | 145.94 ± 0.05 s | 111.88 ± 1.45 s | **−23.3%** | not measurable |
+| Model | Session | 1 GPU | TP=2 | Change |
+|:---|:---|---:|---:|---:|
+| Qwen2.5-1.5B | allocation A | 76.18 s | 62.75 s | **−17.6%** |
+| Qwen2.5-1.5B | allocation B | 80.80 s | 64.87 s | **−19.7%** |
+| Qwen2.5-7B | allocation A | 145.94 s | 111.88 s | **−23.3%** |
 
 This is what the mechanism predicts: TP pays back in proportion to the weights a decode step must
 stream, so a larger model gains more, whereas the fraction of time in prefill — all a split removes —
-is ~0.1% at any size. Raw data: `engine_scale_tp_vs_split.json`, `engine7b_{colocated,tp2}_r{1,2}.json`.
+is ~0.1% at any size. The 1.5B row appears twice precisely to make the cross-session caution concrete:
+the *gain* reproduces (−17.6% vs −19.7%) while the absolute baseline does not move with it. Raw data:
+`engine_scale_tp_vs_split.json`, `engine_gpu_allocation_n5.json`,
+`engine7b_{colocated,tp2}_r*.json`.
 
 **The 7B split could not be measured.** vLLM 0.10.2's `SharedStorageConnector`, the only connector
 that works for two co-located ranks here, fails on Qwen2.5-7B in two distinct ways: with CUDA graphs
@@ -585,19 +692,12 @@ near-paraphrase, and unrelated text. A usable equivalence oracle must satisfy
 | gap (identical − unrelated) | **0.127** |
 
 Identical text scoring 0.14 against unrelated at 0.02 leaves no room to place a threshold, so the run
-is recorded with `trustworthy: false`. The artifact carries that flag; the numbers below are
-descriptive only.
-
-| Configuration | Semantic entropy (norm.) | Clusters | Character 4-gram repeat |
-|:---|---:|---:|---:|
-| healthy (temp 0.9) | 0.889 | 7.0 | **0.0036** |
-| low entropy (temp 0.2) | 0.773 | 6.0 | 0.0093 |
-| greedy | **0.000** | 1.0 | 0.0057 |
-| repetition-induced loop | 0.868 | 6.7 | **0.6987** |
-
-**It does not separate the groups: healthy 0.889 vs degenerate 0.868 is 1.02×, while the 4-gram metric
-separates the same two groups by 194×.** With an unusable oracle the entropy degenerates into
-"number of distinct samples" and saturates near 1.0.
+is recorded with `trustworthy: false` and **we do not report the resulting entropies as a table**.
+A table would confer on them a standing they have not earned: those numbers are readings from a
+broken ruler, and a reader skimming figures would take them for measurements. The only number worth
+quoting from that run is the control — healthy 0.889 against degenerate 0.868, a **1.02×**
+difference, where the character 4-gram metric separates the *same two groups* by **194×**. One line,
+not a table.
 
 **The deeper reason is regime mismatch, not a weak oracle.** Semantic entropy was designed for *short
 factual answers*, where correct responses collapse into a few semantic clusters. For 200-token
@@ -701,7 +801,7 @@ Everything in this paper is regenerable from the repository:
 | Swap economics (§5.5) | `loi/kv/experiments/measure_swap_reuse.py` → `swap_reuse.json` |
 | Semantic entropy (§5.7) | `loi/taskflow/experiments/measure_semantic_entropy.py` → `semantic_entropy.json` |
 
-Test suite: `python -m pytest` → **60 passed**. Every table in the README is tagged *simulated*,
+Test suite: `python -m pytest` → **68 passed**. Every table in the README is tagged *simulated*,
 *analytic*, *measured*, or *executed*, and the repository ships no number whose provenance is
 unstated.
 

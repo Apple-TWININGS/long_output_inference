@@ -94,5 +94,64 @@ def make_sustained_short_pressure(
     return reqs, arrivals
 
 
+def make_poisson_mixed_workload(
+    n_requests: int = 300,
+    long_share: float = 0.05,
+    mean_gap_steps: float = 220.0,
+    long_input: int = 2048,
+    long_output: int = 8192,
+    short_input: int = 512,
+    seed: int = 11,
+) -> Tuple[List[Request], List[int]]:
+    """
+    稳态混合负载：**泊松到达**，长请求按 `long_share` 随机混入。
+
+    为什么需要它：前面的 burst 场景（全部 step 0 到达）和"短请求每 60 步来一个"的
+    压力场景都是**构造出来的对抗性 trace**。而"v2 会让长请求饿死"这条结论最有政策
+    意味，只有模拟支撑——审稿人有权问：换成真实的到达过程还成立吗？
+
+    本函数用指数间隔（泊松过程）生成到达时刻，长短按比例随机混入，得到一个接近
+    稳态的 trace。它检验的是**调度器不变量**（长请求是否有界完成），与内核无关，
+    所以只跑模拟就够。
+
+    `mean_gap_steps` 决定负载强度：平均服务步数 ≈
+    (1−long_share)·E[短输出] + long_share·long_output，容量 ≈ batch / 该值。
+    默认值对应利用率约 0.8（稳定但繁忙），这是饥饿最容易观察到的区间——
+    过载时**所有**请求都排不上队，反而说明不了长请求的特殊性。
+    """
+    rng = random.Random(seed)
+    reqs: List[Request] = []
+    arrivals: List[int] = []
+
+    # 泊松过程的到达时刻：相邻间隔服从指数分布，累加后取整
+    t = 0.0
+    times: List[int] = []
+    for _ in range(n_requests):
+        t += rng.expovariate(1.0 / mean_gap_steps)
+        times.append(int(round(t)))
+
+    n_long = 0
+    for i, at in enumerate(times):
+        if rng.random() < long_share:
+            reqs.append(Request(rid=f"long-{i:03d}", input_len=long_input,
+                                max_output_len=long_output))
+            n_long += 1
+        else:
+            out = rng.choices(SHORT_OUTPUT_CHOICES,
+                              weights=SHORT_OUTPUT_WEIGHTS, k=1)[0]
+            reqs.append(Request(rid=f"short-{i:03d}", input_len=short_input,
+                                max_output_len=out))
+        arrivals.append(at)
+
+    # 保证至少有 2 个长请求，否则饥饿问题无从观察
+    if n_long < 2:
+        for i in range(min(2, len(reqs))):
+            reqs[i] = Request(rid=f"long-{i:03d}", input_len=long_input,
+                              max_output_len=long_output)
+
+    return reqs, arrivals
+
+
 __all__ = ["make_long_tail_workload", "make_sustained_short_pressure",
+           "make_poisson_mixed_workload",
            "SHORT_OUTPUT_CHOICES", "SHORT_OUTPUT_WEIGHTS"]

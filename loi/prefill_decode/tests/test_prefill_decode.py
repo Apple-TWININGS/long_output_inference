@@ -167,11 +167,98 @@ def test_cpu_idle_monitor_degrades_gracefully():
     print("[PASS] test_cpu_idle_monitor_degrades_gracefully", ratio)
 
 
+def test_from_gpu_profile_batch_aware_base():
+    """
+    `base_decode_ms` 必须能按 batch 取，否则 chunk 预算会被系统性高估。
+
+    实测（A800，Llama-3-8B 形状）：纯 decode 单步 21.183 / 23.026 / 42.961 ms
+    分别对应 batch 1 / 8 / 32。用 batch-1 的值去算生产（batch 6 甚至更高）的 chunk
+    预算，等于假设"单条请求的步长"就是"批里的步长"——这是错的。
+    """
+    t1 = ChunkedPrefillTuner.from_gpu_profile(batch_size=1)
+    assert abs(t1.base_decode - 21.183) < 1e-6
+    assert t1.calibration["base_decode_source"] == "measured:batch1"
+    assert t1.tune(step=32).chunk_size == 32          # 文档里的校准点
+
+    t8 = ChunkedPrefillTuner.from_gpu_profile(batch_size=8)
+    assert abs(t8.base_decode - 23.026) < 1e-6
+    assert t8.calibration["base_decode_source"] == "measured:batch8"
+    # 25 ms 预算下只剩 1.97 ms 给 prefill → 19.8 token，连 32 都放不进
+    assert abs(t8.max_chunk_tokens() - 19.8) < 0.3, t8.max_chunk_tokens()
+    assert t8.tune(step=32).feasible is False
+    assert t8.tune(step=16).chunk_size == 16
+
+    # batch 6 没有实测档位 → 线性插值，并**如实标注**是插值而非测量
+    t6 = ChunkedPrefillTuner.from_gpu_profile(batch_size=6)
+    assert 21.183 < t6.base_decode < 23.026
+    assert t6.calibration["base_decode_source"] == "interpolated:batch1..batch8"
+    assert abs(t6.base_decode - 22.499) < 1e-2
+
+    # batch 32 时纯 decode 一步就超过 25 ms → 任何 chunk 都不可行
+    t32 = ChunkedPrefillTuner.from_gpu_profile(batch_size=32)
+    assert t32.max_chunk_tokens() < 0
+    assert t32.tune(step=16).feasible is False
+    print("[PASS] test_from_gpu_profile_batch_aware_base",
+          {"b1": round(t1.max_chunk_tokens(), 1),
+           "b6": round(t6.max_chunk_tokens(), 1),
+           "b8": round(t8.max_chunk_tokens(), 1),
+           "b32": round(t32.max_chunk_tokens(), 1)})
+
+
+def test_calibrated_chunk_size_is_batch1_upper_bound():
+    """
+    文档里的 chunk=32 是 **batch-1 上界**，必须这样标注；生产 batch 下它只会更小。
+
+    这条测试的作用是防止将来有人把 32 当成"通用推荐值"——那是把最乐观的单条步长
+    当成批量步长用。
+    """
+    t1 = ChunkedPrefillTuner.from_gpu_profile(batch_size=1)
+    t6 = ChunkedPrefillTuner.from_gpu_profile(batch_size=6)
+    assert t6.max_chunk_tokens() < t1.max_chunk_tokens()
+    assert t1.max_chunk_tokens() > 30 and t6.max_chunk_tokens() < 30
+    print("[PASS] test_calibrated_chunk_size_is_batch1_upper_bound")
+
+
+def test_no_mixing_base_from_one_model_with_k_of_another():
+    """
+    防一个我差点犯的错：拿 A 模型的 base 乘 B 模型的 k 去算绝对 chunk 大小。
+
+    `docs/results/decode_step_vs_batch.json`（Qwen2.5-1.5B + vLLM CUDA graph，batch-1
+    为 5.40 ms）与 `gpu_profile.json`（Llama-3-8B 形状 + transformers，batch-1 为
+    21.18 ms）在 batch-1 就差 3.9 倍——混用会得出"chunk 可以到 196 token"这种
+    与实际部署无关的数字。可迁移的只有 batch 惩罚的**相对倍数**。
+    """
+    dvb = importlib.import_module("json").load(open(
+        os.path.join(_ROOT, "docs", "results", "decode_step_vs_batch.json"),
+        encoding="utf-8"))
+    prof = importlib.import_module("json").load(open(
+        os.path.join(_ROOT, "docs", "results", "gpu_profile.json"),
+        encoding="utf-8"))
+
+    engine_b1 = dvb["rows"][0]["step_p50_ms"]
+    profile_b1 = prof["measurements"]["decode_pure"]["batch1"]["p50_ms"]
+    # 两者不可互换：差 3 倍以上，且模型与实现都不同
+    assert engine_b1 < profile_b1 / 3, (engine_b1, profile_b1)
+    # 产物里必须写明这条警告
+    assert "不要" in dvb["warning"] or "不要" in dvb.get("warning", "")
+    # 可迁移的是相对倍数：两条测量都显示 batch 惩罚随 batch 单调增
+    eng = [r["step_p50_ms"] for r in dvb["rows"]]
+    assert eng == sorted(eng), eng
+    prof_vals = [prof["measurements"]["decode_pure"][k]["p50_ms"]
+                 for k in ("batch1", "batch8", "batch32")]
+    assert prof_vals == sorted(prof_vals), prof_vals
+    print("[PASS] test_no_mixing_base_from_one_model_with_k_of_another",
+          f"engine_b1={engine_b1} profile_b1={profile_b1}")
+
+
 if __name__ == "__main__":
     test_decode_step_is_monotonic_in_chunk()
     test_tune_picks_largest_feasible_chunk()
     test_tune_reports_infeasible_instead_of_silently_returning_32()
     test_from_gpu_profile_uses_measured_values()
+    test_from_gpu_profile_batch_aware_base()
+    test_calibrated_chunk_size_is_batch1_upper_bound()
+    test_no_mixing_base_from_one_model_with_k_of_another()
     test_calibrated_chunk_size_arithmetic_matches_docs()
     test_from_gpu_profile_missing_file_raises()
     test_ratio_analyzer_says_decode_dominates()

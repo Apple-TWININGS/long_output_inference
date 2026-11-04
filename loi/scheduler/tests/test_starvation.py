@@ -104,6 +104,83 @@ def test_force_admit_respects_kv_hard_cap():
     print("[PASS] test_force_admit_respects_kv_hard_cap — 准入瞬间不突破显存硬上限")
 
 
+def test_poisson_workload_is_reproducible_and_mixed():
+    """
+    泊松负载生成器必须可复现、且真的产生"分散到达 + 长短混合"。
+
+    这条同时防止两种退化：种子没生效（不可复现），或到达时刻全为 0
+    （悄悄退化成 burst 场景，那就不再是"稳态到达"的检验了）。
+    """
+    reqs, arrivals = _wl.make_poisson_mixed_workload(
+        n_requests=200, long_share=0.05, mean_gap_steps=200.0, seed=11)
+    reqs2, arrivals2 = _wl.make_poisson_mixed_workload(
+        n_requests=200, long_share=0.05, mean_gap_steps=200.0, seed=11)
+    assert arrivals == arrivals2, "同一种子必须给出相同到达时刻"
+    assert arrivals == sorted(arrivals), "到达时刻必须单调"
+    n_zero = sum(1 for a in arrivals if a == 0)
+    assert n_zero <= 2, f"太多请求在 t=0 到达，退化成 burst 了: {n_zero}"
+    assert arrivals[-1] > 10_000, f"到达跨度太小，不构成稳态负载: {arrivals[-1]}"
+    long_n = sum(1 for r in reqs if r.rid.startswith("long-"))
+    assert 2 <= long_n <= 40, f"长请求数量异常: {long_n}"
+    print("[PASS] test_poisson_workload_is_reproducible_and_mixed",
+          {"long": long_n, "span_steps": arrivals[-1]})
+
+
+def test_simulator_rejects_reused_request_objects():
+    """
+    复用跑过一轮的 Request 必须报错，而不是静默给出"所有请求一步完成"的错误结果。
+
+    实测踩到的坑：对比四个策略时若只构造一次 workload，第二次起 `generated` 已是满值、
+    `remaining` 为 0，长请求的延迟会变成 20 ms（一步）——数字看着合理，其实全错。
+    """
+    reqs, arrivals = _wl.make_poisson_mixed_workload(
+        n_requests=20, long_share=0.2, mean_gap_steps=50.0, seed=5)
+    _sim.run(_sched.FCFSScheduler(max_batch_size=BATCH, max_kv_blocks=KV),
+             reqs, arrivals, max_steps=50_000, name="first")
+    try:
+        _sim.run(_sched.LongOutputAwareScheduler(max_batch_size=BATCH, max_kv_blocks=KV),
+                 reqs, arrivals, max_steps=50_000, name="second")
+    except ValueError as exc:
+        assert "已被上一轮模拟修改" in str(exc), exc
+        print("[PASS] test_simulator_rejects_reused_request_objects")
+        return
+    raise AssertionError("复用被污染的请求对象竟然没有报错")
+
+
+def test_v2_trades_long_latency_for_short_under_poisson():
+    """
+    泊松稳态到达下，v2 的失效模式是**长请求尾延迟被放大**，而不是"完不成"。
+
+    这条记录了一个重要的口径修正：有限 trace 结束时队列终会排空，所以长请求最终都能
+    完成；真正的饥饿只在队列于整个观察窗口内都不排空时出现（对抗性 trace 的构造）。
+    因此可检验的不变量是**取舍方向**：v2 的长 P99 高于 FCFS，而短 P99 低于 FCFS。
+
+    注意每次 run() 都必须**重新构造 workload**（见上一条测试）。
+    """
+    def run(cls):
+        reqs, arrivals = _wl.make_poisson_mixed_workload(
+            n_requests=300, long_share=0.05, mean_gap_steps=120.0, seed=11)
+        s = cls(max_batch_size=BATCH, max_kv_blocks=KV)
+        return _sim.run(s, reqs, arrivals, max_steps=200_000,
+                        name=cls.__name__).summary()
+
+    v1 = run(_sched.FCFSScheduler)
+    v2 = run(_sched.LongOutputAwareScheduler)
+
+    assert v2["completed"] == v2["submitted"], "有限 trace 下 v2 应当全部完成"
+    assert v2["long_P99_ms"] > v1["long_P99_ms"], (v2["long_P99_ms"], v1["long_P99_ms"])
+    assert v2["short_P99_ms"] < v1["short_P99_ms"], (
+        v2["short_P99_ms"], v1["short_P99_ms"])
+    ratio = v2["long_P99_ms"] / v1["long_P99_ms"]
+    print(f"  长P99 放大 {ratio:.2f}×（{v2['long_P99_ms']:.0f} vs "
+          f"{v1['long_P99_ms']:.0f}），短P99 降至 "
+          f"{v2['short_P99_ms'] / v1['short_P99_ms']:.2f}×")
+    print("[PASS] test_v2_trades_long_latency_for_short_under_poisson")
+
+
 if __name__ == "__main__":
     test_long_request_finishes_under_pressure()
     test_force_admit_respects_kv_hard_cap()
+    test_poisson_workload_is_reproducible_and_mixed()
+    test_simulator_rejects_reused_request_objects()
+    test_v2_trades_long_latency_for_short_under_poisson()

@@ -1,0 +1,92 @@
+{
+  "purpose": "在真引擎里测 decode 单步延迟随 batch 的变化，用于校正 chunk 预算的 base",
+  "engine": "vLLM 0.10.2",
+  "method": "并发 N 条流式请求，取 SSE 每个 token 的到达时刻，算步间间隔",
+  "config": {
+    "prompt_tokens_target": 2000,
+    "max_tokens": 192,
+    "warmup_drop": 3
+  },
+  "rows": [
+    {
+      "batch": 1,
+      "prompt_tokens": 1584,
+      "samples": 186,
+      "step_p50_ms": 5.4,
+      "step_p95_ms": 5.53,
+      "step_p99_ms": 5.71,
+      "step_sd_ms": 0.82,
+      "wall_s": 1.07,
+      "tokens_per_s": 177.2,
+      "errors": []
+    },
+    {
+      "batch": 6,
+      "prompt_tokens": 1584,
+      "samples": 1120,
+      "step_p50_ms": 6.21,
+      "step_p95_ms": 6.33,
+      "step_p99_ms": 6.76,
+      "step_sd_ms": 0.6,
+      "wall_s": 1.32,
+      "tokens_per_s": 865.3,
+      "errors": []
+    },
+    {
+      "batch": 8,
+      "prompt_tokens": 1584,
+      "samples": 1494,
+      "step_p50_ms": 6.39,
+      "step_p95_ms": 6.51,
+      "step_p99_ms": 7.93,
+      "step_sd_ms": 0.83,
+      "wall_s": 1.29,
+      "tokens_per_s": 1181.1,
+      "errors": []
+    },
+    {
+      "batch": 16,
+      "prompt_tokens": 1584,
+      "samples": 2972,
+      "step_p50_ms": 7.1,
+      "step_p95_ms": 7.3,
+      "step_p99_ms": 9.28,
+      "step_sd_ms": 1.04,
+      "wall_s": 1.47,
+      "tokens_per_s": 2069.9,
+      "errors": []
+    },
+    {
+      "batch": 32,
+      "prompt_tokens": 1584,
+      "samples": 5967,
+      "step_p50_ms": 8.51,
+      "step_p95_ms": 8.93,
+      "step_p99_ms": 10.89,
+      "step_sd_ms": 1.06,
+      "wall_s": 1.7,
+      "tokens_per_s": 3577.9,
+      "errors": []
+    }
+  ],
+  "model": "Qwen2.5-1.5B-Instruct",
+  "batch_penalty_vs_batch1": {
+    "1": 1.0,
+    "6": 1.15,
+    "8": 1.183,
+    "16": 1.315,
+    "32": 1.576
+  },
+  "warning": "不要把这个文件的 base 与 docs/results/gpu_profile.json 的 k 相乘去算绝对 chunk 大小：base 与 k 都依赖模型形状与实现路径（本文件 = Qwen2.5-1.5B + vLLM CUDA graph；profile = Llama-3-8B 形状 + transformers）。可迁移的是 batch 惩罚的相对倍数，不是绝对值。",
+  "comparison_with_profile": {
+    "profile_batch1_ms": 21.183,
+    "profile_batch8_ms": 23.026,
+    "profile_batch32_ms": 42.961,
+    "profile_model": "Llama-3-8B 形状，随机权重，transformers sdpa",
+    "ratio_batch8_over_batch1": 1.087,
+    "ratio_batch32_over_batch1": 2.029,
+    "engine_ratio_batch8_over_batch1": 1.183,
+    "engine_ratio_batch32_over_batch1": 1.576,
+    "reading": "两条测量在 batch-1 的绝对值差 3.9 倍（5.40 vs 21.18 ms），因为模型大小（1.5B vs 8B）与实现（CUDA graph vs transformers）同时不同；可对照的是 batch 惩罚的方向与量级。"
+  }
+}

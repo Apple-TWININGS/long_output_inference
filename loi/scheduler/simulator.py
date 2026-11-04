@@ -98,7 +98,24 @@ def run(scheduler: FCFSScheduler, requests: Sequence[Request],
     :param requests:  全部请求对象
     :param arrival_steps: 每个请求的到达 step（默认全部 step 0 = 突发到达）
     :param max_steps: 安全上限；超限说明存在饥饿/丢请求，会体现在 unfinished
+
+    .. warning::
+       本函数会**就地修改**传入的 Request（写 `arrived_at` / `generated` /
+       `started_at` / `finished_at`）。因此同一批请求对象**只能跑一次**：拿跑过一轮的
+       对象再跑第二遍，`generated` 已是满值、`remaining` 为 0，所有请求会在第一步
+       全部"完成"，延迟变成一步（20 ms）——**数字看着正常，其实全错**。
+
+       这是实测踩到的坑：对比四个策略时若复用同一份 workload，只有第一个策略的
+       结果是可信的。请为每次 `run()` 重新构造 workload；下面的检查会在传入已污染
+       的请求时直接报错，而不是悄悄产生错误结果。
     """
+    dirty = [r.rid for r in requests
+             if getattr(r, "generated", 0) or getattr(r, "finished_at", None) is not None]
+    if dirty:
+        raise ValueError(
+            f"传入的 {len(dirty)} 个请求对象已被上一轮模拟修改（例如 {dirty[:3]}），"
+            f"复用会导致所有请求在第一步就'完成'。请为每次 run() 重新构造 workload。")
+
     clock.reset()
 
     reqs = list(requests)
