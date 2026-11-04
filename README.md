@@ -751,10 +751,14 @@ long_output_inference/
 │   └── deploy_monitoring.sh
 ├── docs/
 │   ├── PAPER.md                         # the whole study as a paper: abstract → refs
+│   ├── repro_environment.md             # exact engine stack + 8 failure signatures
 │   ├── results/                         # experiment_results.json · summary.md ·
 │   │                                    # gpu_profile.json · crossnode_link.json ·
-│   │                                    # p2p_kv_transfer.json · engine_variance.json ·
-│   │                                    # quality_threshold{,_7b}.json · decode_step_7b.json
+│   │                                    # p2p_kv_transfer{,_sweep}.json ·
+│   │                                    # engine_gpu_allocation{,_n5}.json ·
+│   │                                    # steady_state_poisson.json · swap_reuse.json ·
+│   │                                    # quality_threshold{,_7b}.json ·
+│   │                                    # quality_relative_threshold.json
 │   ├── problem_statement/               # why_long_output_matters · typical_load_profile ·
 │   │                                    # existing_frameworks_gap
 │   ├── architecture_overview.md · decision_tree.md · gpu_calibration.md

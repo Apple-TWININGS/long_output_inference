@@ -800,6 +800,7 @@ Everything in this paper is regenerable from the repository:
 | Quality calibration (§5.6) | `calibrate_quality_threshold.py` → `quality_threshold{,_7b}.json`; `relative_threshold_scan.py` → `quality_relative_threshold.json` |
 | Swap economics (§5.5) | `loi/kv/experiments/measure_swap_reuse.py` → `swap_reuse.json` |
 | Semantic entropy (§5.7) | `loi/taskflow/experiments/measure_semantic_entropy.py` → `semantic_entropy.json` |
+| Engine environment itself | `docs/repro_environment.md` — exact stack, install recipe, and the eight failure signatures (transformers pin, compile-cache race, connector port collision, memory-profiling assertions) |
 
 Test suite: `python -m pytest` → **68 passed**. Every table in the README is tagged *simulated*,
 *analytic*, *measured*, or *executed*, and the repository ships no number whose provenance is
